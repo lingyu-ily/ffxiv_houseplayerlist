@@ -1,3 +1,4 @@
+using System;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Windowing;
@@ -10,19 +11,24 @@ public sealed class ConfigWindow : Window
 {
     private readonly Configuration config;
     private readonly HousingTrackerService tracker;
+    private readonly SoundNotificationService soundService;
 
-    public ConfigWindow(Configuration config, HousingTrackerService tracker)
+    public ConfigWindow(
+        Configuration config,
+        HousingTrackerService tracker,
+        SoundNotificationService soundService)
         : base("HousePlayerList 設定###HousePlayerListConfig")
     {
         this.config = config;
         this.tracker = tracker;
+        this.soundService = soundService;
 
         this.SizeConstraints = new WindowSizeConstraints
         {
             MinimumSize = new Vector2(400, 340),
             MaximumSize = new Vector2(720, 900),
         };
-        this.Size = new Vector2(460, 460);
+        this.Size = new Vector2(480, 500);
         this.SizeCondition = ImGuiCond.FirstUseEver;
     }
 
@@ -34,6 +40,12 @@ public sealed class ConfigWindow : Window
         if (ImGui.BeginTabItem("一般與偵測"))
         {
             this.DrawGeneralTab();
+            ImGui.EndTabItem();
+        }
+
+        if (ImGui.BeginTabItem("通知與提示音"))
+        {
+            this.DrawNotificationTab();
             ImGui.EndTabItem();
         }
 
@@ -136,6 +148,107 @@ public sealed class ConfigWindow : Window
             this.config.PinnedMarkedFirst = pinMarked;
             changed = true;
         }
+
+        ImGui.Spacing();
+        ImGui.Separator();
+        ImGui.Spacing();
+
+        ImGui.TextDisabled("簡化模式與外觀");
+        var compactMode = this.config.CompactMode;
+        if (ImGui.Checkbox("啟用簡化模式（僅顯示玩家列表）", ref compactMode))
+        {
+            this.config.CompactMode = compactMode;
+            changed = true;
+        }
+
+        var compactNoBg = this.config.CompactNoBackground;
+        if (ImGui.Checkbox("簡化模式無背景（透明背景並隱藏標題列與邊框）", ref compactNoBg))
+        {
+            this.config.CompactNoBackground = compactNoBg;
+            changed = true;
+        }
+
+        var compactLock = this.config.CompactLockWindow;
+        if (ImGui.Checkbox("鎖定簡化模式視窗位置與大小", ref compactLock))
+        {
+            this.config.CompactLockWindow = compactLock;
+            changed = true;
+        }
+
+        var compactShowDist = this.config.CompactShowDistance;
+        if (ImGui.Checkbox("簡化模式顯示距離與樓層", ref compactShowDist))
+        {
+            this.config.CompactShowDistance = compactShowDist;
+            changed = true;
+        }
+
+        var compactShowJob = this.config.CompactShowJob;
+        if (ImGui.Checkbox("簡化模式顯示職業縮寫", ref compactShowJob))
+        {
+            this.config.CompactShowJob = compactShowJob;
+            changed = true;
+        }
+
+        ImGui.TextDisabled("提示：簡化模式內按右鍵可隨時切換無背景、鎖定或切回完整模式，亦可輸入 /hpl compact 或 /hpl bg。");
+
+        if (changed)
+            this.config.Save();
+    }
+
+    private void DrawNotificationTab()
+    {
+        var changed = false;
+
+        ImGui.TextDisabled("玩家進入房屋提示音");
+        var enableSound = this.config.EnableEnterSound;
+        if (ImGui.Checkbox("玩家進入房屋時播放提示音", ref enableSound))
+        {
+            this.config.EnableEnterSound = enableSound;
+            changed = true;
+        }
+
+        var soundIdx = Math.Clamp(this.config.EnterSoundId, SoundNotificationService.MinSoundId, SoundNotificationService.MaxSoundId) - 1;
+        ImGui.SetNextItemWidth(180f);
+        if (ImGui.Combo("提示音效", ref soundIdx, SoundNotificationService.SoundEffectLabels, SoundNotificationService.SoundEffectLabels.Length))
+        {
+            this.config.EnterSoundId = soundIdx + 1;
+            changed = true;
+        }
+
+        ImGui.SameLine();
+        if (ImGui.Button("試聽"))
+        {
+            this.soundService.PlayChatSound(this.config.EnterSoundId);
+        }
+
+        var cooldown = this.config.EnterSoundCooldownSeconds;
+        if (ImGui.SliderFloat("提示音冷卻時間", ref cooldown, 0.0f, 10.0f, "%.1f 秒"))
+        {
+            this.config.EnterSoundCooldownSeconds = cooldown;
+            changed = true;
+        }
+
+        var indoorOnly = this.config.EnterSoundIndoorOnly;
+        if (ImGui.Checkbox("僅在房屋室內與地下工房觸發（排除住宅區戶外與全地圖測試模式）", ref indoorOnly))
+        {
+            this.config.EnterSoundIndoorOnly = indoorOnly;
+            changed = true;
+        }
+
+        ImGui.Spacing();
+        ImGui.Separator();
+        ImGui.Spacing();
+
+        ImGui.TextDisabled("聊天室通知（選配）");
+        var printChat = this.config.PrintEnterChatMessage;
+        if (ImGui.Checkbox("玩家進入房屋時同步於聊天視窗顯示提示訊息", ref printChat))
+        {
+            this.config.PrintEnterChatMessage = printChat;
+            changed = true;
+        }
+
+        ImGui.Spacing();
+        ImGui.TextWrapped("說明：自己剛進入房屋的前 2 秒會自動靜默載入既有屋內玩家，不會誤觸提示音；提示音效音量跟隨遊戲內「系統音效」設定。");
 
         if (changed)
             this.config.Save();

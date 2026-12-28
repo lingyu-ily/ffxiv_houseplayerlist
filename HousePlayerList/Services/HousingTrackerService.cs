@@ -26,6 +26,7 @@ public sealed class HousingTrackerService
 {
     private const uint TerritoryIntendedUseHousingOutdoor = 13;
     private const uint TerritoryIntendedUseHousingIndoor = 14;
+    private static readonly TimeSpan EntranceWarmupDuration = TimeSpan.FromSeconds(2.0);
 
     private readonly IClientState clientState;
     private readonly IObjectTable objectTable;
@@ -36,6 +37,7 @@ public sealed class HousingTrackerService
 
     private readonly HashSet<uint> markedEntityIds = [];
     private readonly List<HousePlayerInfo> players = [];
+    private readonly PlayerEntranceDetector entranceDetector = new();
 
     private bool wasInHousing;
     private ushort lastTerritoryType;
@@ -72,6 +74,7 @@ public sealed class HousingTrackerService
     };
 
     public event Action<bool>? HousingStateChanged;
+    public event Action<IReadOnlyList<HousePlayerInfo>, bool>? PlayersEntered;
 
     public void Update()
     {
@@ -80,6 +83,7 @@ public sealed class HousingTrackerService
             this.SetZoneKind(HousingZoneKind.None);
             this.players.Clear();
             this.markedEntityIds.Clear();
+            this.entranceDetector.Reset();
             return;
         }
 
@@ -88,6 +92,7 @@ public sealed class HousingTrackerService
         {
             this.lastTerritoryType = territoryType;
             this.markedEntityIds.Clear();
+            this.entranceDetector.Reset();
         }
 
         var zoneKind = this.DetectZoneKind(territoryType);
@@ -218,6 +223,11 @@ public sealed class HousingTrackerService
 
     private void SetZoneKind(HousingZoneKind newKind)
     {
+        if (newKind != this.CurrentZoneKind)
+        {
+            this.entranceDetector.Reset();
+        }
+
         this.CurrentZoneKind = newKind;
         var nowInHousing = newKind != HousingZoneKind.None;
         if (nowInHousing != this.wasInHousing)
@@ -339,6 +349,22 @@ public sealed class HousingTrackerService
         if (this.markedEntityIds.Count > 0)
         {
             this.markedEntityIds.RemoveWhere(id => !activeIds.Contains(id));
+        }
+
+        var cooldownSeconds = Math.Clamp(this.config.EnterSoundCooldownSeconds, 0f, 60f);
+        var evaluation = this.entranceDetector.Evaluate(
+            this.players,
+            this.LocalPlayerEntityId,
+            DateTimeOffset.UtcNow,
+            EntranceWarmupDuration,
+            TimeSpan.FromSeconds(cooldownSeconds));
+
+        var zoneAllowsAlert = !this.config.EnterSoundIndoorOnly
+            || this.CurrentZoneKind is HousingZoneKind.Indoor or HousingZoneKind.Workshop;
+
+        if (zoneAllowsAlert && evaluation.NewlyEnteredPlayers.Count > 0)
+        {
+            this.PlayersEntered?.Invoke(evaluation.NewlyEnteredPlayers, evaluation.ShouldPlaySound);
         }
     }
 

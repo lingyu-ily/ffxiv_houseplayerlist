@@ -25,6 +25,7 @@ public sealed class MainWindow : Window
     private readonly Action openConfigAction;
 
     private string searchQuery = string.Empty;
+    private bool pushedCompactNoBgStyles;
 
     public MainWindow(
         Configuration config,
@@ -47,8 +48,72 @@ public sealed class MainWindow : Window
         this.SizeCondition = ImGuiCond.FirstUseEver;
     }
 
+    public override void PreDraw()
+    {
+        this.pushedCompactNoBgStyles = false;
+
+        if (this.config.CompactMode)
+        {
+            this.SizeConstraints = new WindowSizeConstraints
+            {
+                MinimumSize = new Vector2(150, 64),
+                MaximumSize = new Vector2(600, 900),
+            };
+
+            var flags = ImGuiWindowFlags.NoCollapse;
+            if (this.config.CompactLockWindow)
+            {
+                flags |= ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoResize;
+            }
+
+            if (this.config.CompactNoBackground)
+            {
+                flags |= ImGuiWindowFlags.NoBackground | ImGuiWindowFlags.NoTitleBar;
+                this.BgAlpha = 0f;
+                ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, 0f);
+                ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(6f, 4f));
+                this.pushedCompactNoBgStyles = true;
+            }
+            else
+            {
+                this.BgAlpha = null;
+            }
+
+            this.Flags = flags;
+        }
+        else
+        {
+            this.SizeConstraints = new WindowSizeConstraints
+            {
+                MinimumSize = new Vector2(360, 280),
+                MaximumSize = new Vector2(900, 1200),
+            };
+            this.Flags = ImGuiWindowFlags.None;
+            this.BgAlpha = null;
+        }
+
+        base.PreDraw();
+    }
+
+    public override void PostDraw()
+    {
+        base.PostDraw();
+
+        if (this.pushedCompactNoBgStyles)
+        {
+            ImGui.PopStyleVar(2);
+            this.pushedCompactNoBgStyles = false;
+        }
+    }
+
     public override void Draw()
     {
+        if (this.config.CompactMode)
+        {
+            this.DrawCompactView();
+            return;
+        }
+
         this.DrawHeaderBar();
         ImGui.Separator();
 
@@ -89,8 +154,11 @@ public sealed class MainWindow : Window
         ImGui.SameLine();
         ImGui.TextDisabled($"| 屋內人數：{this.tracker.Players.Count}  已標記：{(this.config.MarkAllByDefault ? "全部" : this.tracker.MarkedCount.ToString())}");
 
-        var buttonWidth = 52f;
-        var rightAlign = ImGui.GetWindowContentRegionMax().X - buttonWidth;
+        var style = ImGui.GetStyle();
+        var compactWidth = ImGui.CalcTextSize("簡化").X + (style.FramePadding.X * 2f);
+        var configWidth = ImGui.CalcTextSize("設定").X + (style.FramePadding.X * 2f);
+        var totalButtonsWidth = compactWidth + configWidth + style.ItemSpacing.X;
+        var rightAlign = ImGui.GetWindowContentRegionMax().X - totalButtonsWidth;
         if (rightAlign > ImGui.GetCursorPosX())
         {
             ImGui.SameLine(rightAlign);
@@ -100,10 +168,317 @@ public sealed class MainWindow : Window
             ImGui.SameLine();
         }
 
+        if (ImGui.SmallButton("簡化"))
+        {
+            this.config.CompactMode = true;
+            this.config.Save();
+        }
+
+        if (ImGui.IsItemHovered())
+        {
+            ImGui.SetTooltip("切換為只顯示玩家列表的簡化模式（右鍵可切換無背景或切回完整模式）");
+        }
+
+        ImGui.SameLine();
         if (ImGui.SmallButton("設定"))
         {
             this.openConfigAction();
         }
+    }
+
+    private void DrawCompactView()
+    {
+        this.DrawCompactContextMenu();
+
+        var useShadow = this.config.CompactNoBackground;
+        var mutedColor = useShadow
+            ? new Vector4(0.88f, 0.88f, 0.88f, 0.90f)
+            : ImGui.GetStyle().Colors[(int)ImGuiCol.TextDisabled];
+
+        if (!this.tracker.IsInActiveZone)
+        {
+            DrawStyledText("非房屋區域（右鍵開啟選單）", mutedColor, useShadow);
+            return;
+        }
+
+        var sorted = PlayerListProcessor.FilterAndSort(
+            this.tracker.Players,
+            string.Empty,
+            this.config.SortMode,
+            this.config.PinnedMarkedFirst);
+
+        if (sorted.Count == 0)
+        {
+            DrawStyledText("目前屋內沒有其他玩家", mutedColor, useShadow);
+            return;
+        }
+
+        var drawList = ImGui.GetWindowDrawList();
+        var shadowCol = ImGui.ColorConvertFloat4ToU32(new Vector4(0f, 0f, 0f, 0.88f));
+        var defaultTextColor = ImGui.GetStyle().Colors[(int)ImGuiCol.Text];
+        var subTextColor = useShadow
+            ? new Vector4(0.86f, 0.89f, 0.94f, 0.92f)
+            : ImGui.GetStyle().Colors[(int)ImGuiCol.TextDisabled];
+        var subTextColU32 = ImGui.ColorConvertFloat4ToU32(subTextColor);
+        var unmarkedDotCol = ImGui.ColorConvertFloat4ToU32(new Vector4(0.75f, 0.78f, 0.82f, 0.55f));
+        var rowHeight = ImGui.GetTextLineHeight() + 4f;
+
+        if (useShadow)
+        {
+            ImGui.PushStyleColor(ImGuiCol.Header, new Vector4(1f, 1f, 1f, 0.14f));
+            ImGui.PushStyleColor(ImGuiCol.HeaderHovered, new Vector4(1f, 1f, 1f, 0.22f));
+            ImGui.PushStyleColor(ImGuiCol.HeaderActive, new Vector4(1f, 1f, 1f, 0.30f));
+        }
+
+        try
+        {
+            foreach (var player in sorted)
+            {
+                ImGui.PushID((int)player.EntityId);
+
+                var rowStart = ImGui.GetCursorScreenPos();
+                var availWidth = MathF.Max(1f, ImGui.GetContentRegionAvail().X);
+                var dotAreaWidth = 16f;
+
+                // 左側標記切換圓點
+                if (!player.IsLocalPlayer && !this.config.MarkAllByDefault)
+                {
+                    if (ImGui.InvisibleButton("##CompactMarkBtn", new Vector2(dotAreaWidth, rowHeight)))
+                    {
+                        this.tracker.ToggleMark(player.EntityId);
+                    }
+
+                    if (ImGui.IsItemHovered())
+                    {
+                        ImGui.SetTooltip(player.IsMarked ? "點擊取消 3D 標記" : "點擊標記此玩家位置");
+                    }
+                }
+                else
+                {
+                    ImGui.Dummy(new Vector2(dotAreaWidth, rowHeight));
+                }
+
+                var isMarked = this.tracker.ShouldRenderMarker(player);
+                if (!player.IsLocalPlayer)
+                {
+                    var dotSymbol = isMarked ? "●" : "○";
+                    var dotColor = player.IsTarget
+                        ? ImGui.ColorConvertFloat4ToU32(this.config.TargetHighlightColor)
+                        : (isMarked ? ImGui.ColorConvertFloat4ToU32(this.config.MarkerColor) : unmarkedDotCol);
+                    var dotPos = new Vector2(rowStart.X + 1f, rowStart.Y + 2f);
+                    if (useShadow)
+                    {
+                        drawList.AddText(dotPos + new Vector2(1f, 1f), shadowCol, dotSymbol);
+                    }
+
+                    drawList.AddText(dotPos, dotColor, dotSymbol);
+                }
+
+                ImGui.SameLine(0f, 2f);
+                var textAreaStart = ImGui.GetCursorScreenPos();
+                var selectableWidth = MathF.Max(1f, availWidth - dotAreaWidth - 2f);
+
+                if (ImGui.Selectable("##CompactPlayerRow", player.IsTarget, ImGuiSelectableFlags.None, new Vector2(selectableWidth, rowHeight)))
+                {
+                    this.tracker.TargetPlayer(player.EntityId);
+                }
+
+                if (ImGui.IsItemClicked(ImGuiMouseButton.Middle) && !player.IsLocalPlayer && !this.config.MarkAllByDefault)
+                {
+                    this.tracker.ToggleMark(player.EntityId);
+                }
+
+                if (ImGui.IsItemHovered())
+                {
+                    this.DrawPlayerTooltip(player, isCompact: true);
+                }
+
+                // 組裝右側選配附註（職業 / 距離與樓層）
+                var rightText = this.BuildCompactMetaText(player);
+                var rightTextWidth = string.IsNullOrEmpty(rightText) ? 0f : ImGui.CalcTextSize(rightText).X + 8f;
+
+                var displayName = this.config.ShowHomeWorld && !string.IsNullOrEmpty(player.HomeWorld)
+                    ? $"{player.Name}@{player.HomeWorld}"
+                    : player.Name;
+
+                var nameColor = player.IsTarget
+                    ? this.config.TargetHighlightColor
+                    : (isMarked ? this.config.MarkerColor : defaultTextColor);
+                var nameColU32 = ImGui.ColorConvertFloat4ToU32(nameColor);
+
+                var namePos = new Vector2(textAreaStart.X + 2f, textAreaStart.Y + 2f);
+                var nameClipMax = new Vector2(
+                    MathF.Max(namePos.X + 20f, textAreaStart.X + selectableWidth - rightTextWidth),
+                    textAreaStart.Y + rowHeight);
+
+                drawList.PushClipRect(textAreaStart, nameClipMax, true);
+                if (useShadow)
+                {
+                    drawList.AddText(namePos + new Vector2(1f, 1f), shadowCol, displayName);
+                }
+
+                drawList.AddText(namePos, nameColU32, displayName);
+                drawList.PopClipRect();
+
+                if (!string.IsNullOrEmpty(rightText))
+                {
+                    var rightPos = new Vector2(
+                        textAreaStart.X + selectableWidth - ImGui.CalcTextSize(rightText).X - 2f,
+                        textAreaStart.Y + 2f);
+                    if (rightPos.X > namePos.X + 24f)
+                    {
+                        if (useShadow)
+                        {
+                            drawList.AddText(rightPos + new Vector2(1f, 1f), shadowCol, rightText);
+                        }
+
+                        drawList.AddText(rightPos, subTextColU32, rightText);
+                    }
+                }
+
+                ImGui.PopID();
+            }
+        }
+        finally
+        {
+            if (useShadow)
+            {
+                ImGui.PopStyleColor(3);
+            }
+        }
+    }
+
+    private void DrawCompactContextMenu()
+    {
+        if (!ImGui.BeginPopupContextWindow("##CompactContextMenu", ImGuiPopupFlags.MouseButtonRight | ImGuiPopupFlags.NoOpenOverExistingPopup))
+            return;
+
+        if (ImGui.MenuItem("切換回完整模式"))
+        {
+            this.config.CompactMode = false;
+            this.config.Save();
+        }
+
+        var noBg = this.config.CompactNoBackground;
+        if (ImGui.MenuItem("無背景（透明模式）", string.Empty, noBg))
+        {
+            this.config.CompactNoBackground = !noBg;
+            this.config.Save();
+        }
+
+        var lockWin = this.config.CompactLockWindow;
+        if (ImGui.MenuItem("鎖定視窗位置與大小", string.Empty, lockWin))
+        {
+            this.config.CompactLockWindow = !lockWin;
+            this.config.Save();
+        }
+
+        ImGui.Separator();
+
+        var showDist = this.config.CompactShowDistance;
+        if (ImGui.MenuItem("顯示距離 / 樓層", string.Empty, showDist))
+        {
+            this.config.CompactShowDistance = !showDist;
+            this.config.Save();
+        }
+
+        var showJob = this.config.CompactShowJob;
+        if (ImGui.MenuItem("顯示職業縮寫", string.Empty, showJob))
+        {
+            this.config.CompactShowJob = !showJob;
+            this.config.Save();
+        }
+
+        ImGui.Separator();
+
+        var enterSound = this.config.EnableEnterSound;
+        if (ImGui.MenuItem("進屋提示音", string.Empty, enterSound))
+        {
+            this.config.EnableEnterSound = !enterSound;
+            this.config.Save();
+        }
+
+        if (ImGui.MenuItem("全部標記"))
+        {
+            this.tracker.MarkAll();
+        }
+
+        if (ImGui.MenuItem("清除標記"))
+        {
+            this.tracker.ClearMarks();
+        }
+
+        ImGui.Separator();
+
+        if (ImGui.MenuItem("開啟設定..."))
+        {
+            this.openConfigAction();
+        }
+
+        ImGui.EndPopup();
+    }
+
+    private string BuildCompactMetaText(HousePlayerInfo player)
+    {
+        var showJob = this.config.CompactShowJob && !string.IsNullOrEmpty(player.JobAbbreviation);
+        var showDist = this.config.CompactShowDistance;
+
+        if (!showJob && !showDist)
+            return string.Empty;
+
+        var distText = string.Empty;
+        if (showDist)
+        {
+            var floorIcon = player.FloorRelation switch
+            {
+                FloorRelation.Above => "▲",
+                FloorRelation.Below => "▼",
+                _ => string.Empty,
+            };
+            distText = $"{player.Distance:0.0}m{floorIcon}";
+        }
+
+        if (showJob && showDist)
+            return $"{player.JobAbbreviation} {distText}";
+
+        return showJob ? player.JobAbbreviation : distText;
+    }
+
+    private static void DrawStyledText(string text, Vector4 color, bool withShadow)
+    {
+        if (!withShadow)
+        {
+            ImGui.TextColored(color, text);
+            return;
+        }
+
+        var pos = ImGui.GetCursorScreenPos();
+        var size = ImGui.CalcTextSize(text);
+        var drawList = ImGui.GetWindowDrawList();
+        var shadowCol = ImGui.ColorConvertFloat4ToU32(new Vector4(0f, 0f, 0f, 0.88f));
+        var textCol = ImGui.ColorConvertFloat4ToU32(color);
+
+        drawList.AddText(pos + new Vector2(1f, 1f), shadowCol, text);
+        drawList.AddText(pos, textCol, text);
+        ImGui.Dummy(size);
+    }
+
+    private void DrawPlayerTooltip(HousePlayerInfo player, bool isCompact)
+    {
+        ImGui.BeginTooltip();
+        ImGui.TextUnformatted(player.Name);
+        if (!string.IsNullOrEmpty(player.HomeWorld))
+            ImGui.TextDisabled($"伺服器：{player.HomeWorld}");
+        if (!string.IsNullOrEmpty(player.JobName))
+            ImGui.TextDisabled($"職業：{player.JobName} ({player.JobAbbreviation})");
+        if (!string.IsNullOrEmpty(player.OnlineStatusName))
+            ImGui.TextDisabled($"狀態：{player.OnlineStatusName}");
+        ImGui.TextDisabled($"座標：({player.Position.X:0.0}, {player.Position.Y:0.0}, {player.Position.Z:0.0})");
+        ImGui.TextDisabled($"距離：{player.Distance:0.1}m（高度差 {player.HeightDelta:+0.0;-0.0;0.0}m）");
+        ImGui.TextDisabled(isCompact
+            ? "左鍵選取目標｜中鍵或左側圓點切換標記｜右鍵開啟選單"
+            : "左鍵點擊可選取為目標");
+        ImGui.EndTooltip();
     }
 
     private void DrawToolbar()
@@ -244,18 +619,7 @@ public sealed class MainWindow : Window
 
             if (ImGui.IsItemHovered())
             {
-                ImGui.BeginTooltip();
-                ImGui.TextUnformatted(player.Name);
-                if (!string.IsNullOrEmpty(player.HomeWorld))
-                    ImGui.TextDisabled($"伺服器：{player.HomeWorld}");
-                if (!string.IsNullOrEmpty(player.JobName))
-                    ImGui.TextDisabled($"職業：{player.JobName} ({player.JobAbbreviation})");
-                if (!string.IsNullOrEmpty(player.OnlineStatusName))
-                    ImGui.TextDisabled($"狀態：{player.OnlineStatusName}");
-                ImGui.TextDisabled($"座標：({player.Position.X:0.0}, {player.Position.Y:0.0}, {player.Position.Z:0.0})");
-                ImGui.TextDisabled($"距離：{player.Distance:0.1}m（高度差 {player.HeightDelta:+0.0;-0.0;0.0}m）");
-                ImGui.TextDisabled("左鍵點擊可選取為目標");
-                ImGui.EndTooltip();
+                this.DrawPlayerTooltip(player, isCompact: false);
             }
 
             // 欄位 3：職業（選填）

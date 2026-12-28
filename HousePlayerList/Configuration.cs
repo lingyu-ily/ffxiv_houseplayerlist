@@ -49,6 +49,20 @@ public sealed class Configuration : IPluginConfiguration
     public float RadarRange { get; set; } = 25f;
     public float RadarSize { get; set; } = 180f;
 
+    // 進屋提示音設定
+    public bool EnableEnterSound { get; set; } = true;
+    public int EnterSoundId { get; set; } = 1;
+    public float EnterSoundCooldownSeconds { get; set; } = 1.5f;
+    public bool EnterSoundIndoorOnly { get; set; } = true;
+    public bool PrintEnterChatMessage { get; set; } = false;
+
+    // 簡化模式與無背景設定
+    public bool CompactMode { get; set; } = false;
+    public bool CompactNoBackground { get; set; } = false;
+    public bool CompactLockWindow { get; set; } = false;
+    public bool CompactShowDistance { get; set; } = true;
+    public bool CompactShowJob { get; set; } = false;
+
     [NonSerialized]
     private IDalamudPluginInterface? pluginInterface;
 

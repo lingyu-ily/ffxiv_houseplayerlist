@@ -18,5 +18,6 @@
     <Compile Include="..\HousePlayerList\Models\HousePlayerInfo.cs" Link="Linked\HousePlayerInfo.cs" />
     <Compile Include="..\HousePlayerList\Core\SpatialMath.cs" Link="Linked\SpatialMath.cs" />
     <Compile Include="..\HousePlayerList\Core\PlayerListProcessor.cs" Link="Linked\PlayerListProcessor.cs" />
+    <Compile Include="..\HousePlayerList\Core\PlayerEntranceDetector.cs" Link="Linked\PlayerEntranceDetector.cs" />
   </ItemGroup>
 </Project>
