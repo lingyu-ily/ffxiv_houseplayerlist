@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Dalamud.NET.Sdk/13.1.0">
+  <PropertyGroup>
+    <AssemblyName>HousePlayerList</AssemblyName>
+    <RootNamespace>HousePlayerList</RootNamespace>
+    <Version>1.0.0.0</Version>
+    <Authors>HousePlayerList</Authors>
+    <Description>在房屋內時顯示屋內玩家列表，並提供 3D 位置標記與 2D 平面雷達的 FFXIV 繁中服 Dalamud 插件。</Description>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <Platforms>x64</Platforms>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(DALAMUD_HOME)' == '' and !Exists('$(DalamudLibPath)') and Exists('$(MSBuildThisFileDirectory)..\.tools\dalamud-api13\')">
+    <DalamudLibPath>$(MSBuildThisFileDirectory)..\.tools\dalamud-api13\</DalamudLibPath>
+    <AssemblySearchPaths>$(AssemblySearchPaths);$(DalamudLibPath)</AssemblySearchPaths>
+  </PropertyGroup>
+</Project>

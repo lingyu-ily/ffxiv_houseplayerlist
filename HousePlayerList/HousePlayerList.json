@@ -1,0 +1,16 @@
+{
+  "Author": "HousePlayerList",
+  "Name": "HousePlayerList",
+  "InternalName": "HousePlayerList",
+  "Punchline": "在房屋內即時顯示玩家列表，並以 3D 標記與雷達標出位置。",
+  "Description": "針對 FFXIV 繁中服（API 13 / 7.30）設計的房屋玩家列表插件。進入房屋室內時自動列出所有屋內玩家，支援點擊選取目標、搜尋排序、3D 透視位置標記、導引線、螢幕外方向箭頭與 2D 平面雷達。",
+  "ApplicableVersion": "any",
+  "Tags": [
+    "housing",
+    "player",
+    "radar",
+    "overlay",
+    "utility"
+  ],
+  "DalamudApiLevel": 13
+}

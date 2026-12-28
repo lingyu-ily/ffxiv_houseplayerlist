@@ -1,0 +1,23 @@
+* text=auto
+
+# C# / .NET / Config / Docs
+*.cs text diff=csharp
+*.csproj text
+*.json text
+*.md text
+*.yml text
+*.yaml text
+*.gitignore text
+*.gitattributes text
+
+# Windows-specific scripts & solution files
+*.sln text eol=crlf
+*.ps1 text eol=crlf
+
+# Binary files
+*.dll binary
+*.exe binary
+*.pdb binary
+*.png binary
+*.ico binary
+*.zip binary

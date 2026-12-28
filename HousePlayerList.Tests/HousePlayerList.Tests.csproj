@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+  <!-- 直接編譯純邏輯原始檔，不需啟動遊戲或載入 Dalamud 執行期 -->
+  <ItemGroup>
+    <Compile Include="..\HousePlayerList\Models\HousePlayerInfo.cs" Link="Linked\HousePlayerInfo.cs" />
+    <Compile Include="..\HousePlayerList\Core\SpatialMath.cs" Link="Linked\SpatialMath.cs" />
+    <Compile Include="..\HousePlayerList\Core\PlayerListProcessor.cs" Link="Linked\PlayerListProcessor.cs" />
+  </ItemGroup>
+</Project>

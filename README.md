@@ -1,0 +1,67 @@
+# HousePlayerList（FFXIV 繁中服 Dalamud 插件）
+
+在《Final Fantasy XIV》繁體中文服（7.30 / Dalamud **API Level 13**）進入房屋室內時，自動顯示屋內所有玩家列表，並提供 **3D 畫面透視標記**、**螢幕外方向箭頭** 與 **2D 房屋平面雷達** 來快速標出玩家位置。
+
+> [!NOTE]
+> 所有 3D 標記與 2D 雷達皆僅於本機端透過 ImGui 繪製，不寫入遊戲記憶體、不發送任何封包，僅使用者自己可見。
+
+## 主要功能
+
+- **房屋室內自動偵測**：進入個人房、部隊房（S/M/L）、公寓、部隊個人房或部隊地下工房時自動開啟列表，離開房屋時自動隱藏視窗與標記（可於設定自訂，亦支援住宅區戶外與全地圖測試模式）。
+- **屋內玩家列表**：
+  - 即時顯示屋內總人數、角色名稱、伺服器（可選）、職業縮寫、3D 距離與樓層高低差（`同層` / `▲樓上` / `▼樓下`）、座標（可選）。
+  - 支援關鍵字搜尋（角色名 / 伺服器 / 職業名稱）與多種排序（距離、名稱、高度、職業、已標記置頂）。
+  - 左鍵點擊玩家名稱或「選取」按鈕即可直接選取該玩家為遊戲目標。
+- **3D 世界位置標記**：
+  - 支援針對單一玩家勾選標記、一鍵「全部標記」或「進屋預設標記所有人」。
+  - 顯示頭頂菱形標示、垂直導引線、名稱/距離/樓層標籤，並可選擇繪製連向目標的導引線。
+  - 當被標記的玩家位於鏡頭後方或視野外時，於螢幕邊緣顯示方向箭頭與距離標籤。
+- **內嵌 2D 房屋平面雷達**：
+  - 以自己為中心顯示所有屋內玩家位置，支援「跟隨鏡頭旋轉」或「固定北方朝上」。
+  - 以圖形區分樓層（`●` 同層、`▲` 樓上、`▼` 樓下），並高亮顯示被標記或目前選取的玩家。
+
+## 遊戲內指令
+
+| 指令 | 說明 |
+| :--- | :--- |
+| `/hpl` 或 `/houseplayerlist` | 開啟 / 關閉房屋玩家列表主視窗 |
+| `/hpl config` | 開啟設定視窗 |
+| `/hpl markall` | 一鍵標記目前屋內所有玩家 |
+| `/hpl clear` | 清除所有玩家位置標記 |
+
+## 安裝與載入方式（繁中服 Dalamud API 13）
+
+1. 完成建置後，取得以下任一產物：
+   - 開發目錄：`HousePlayerList\bin\x64\Release\`
+   - 打包壓縮檔：`HousePlayerList\bin\x64\Release\HousePlayerList\latest.zip`
+2. 於繁中服遊戲內輸入 `/xlsettings` → **實驗性功能（Experimental）** → **開發插件位置（Dev Plugin Locations）**，新增 `HousePlayerList\bin\x64\Release` 目錄（或指定其中的 `HousePlayerList.dll`）。
+3. 輸入 `/xlplugins` 啟用 **HousePlayerList** 即可使用。
+
+## 自行建置指南
+
+### 環境需求
+
+- Windows x64
+- .NET 9.0 或 .NET 10.0 SDK
+- 繁中服 Dalamud API 13 參考組件（可使用內附腳本一鍵下載）
+
+### 建置與測試指令
+
+```powershell
+# 1. 下載繁中服 API 13 官方 CI 參考組件至 .tools\dalamud-api13
+powershell -ExecutionPolicy Bypass -File .\scripts\setup-tc-dalamud.ps1
+
+# 2. 編譯 Release（x64）並由 DalamudPackager 產出 latest.zip
+# 若未設定 $env:DALAMUD_HOME，專案會自動使用 .tools\dalamud-api13\
+dotnet build .\HousePlayerList\HousePlayerList.csproj -c Release -p:Platform=x64
+
+# 3. 執行純邏輯單元測試
+dotnet test .\HousePlayerList.Tests\HousePlayerList.Tests.csproj -c Release
+```
+
+若您本機已有繁中服 Dalamud 目錄，也可直接設定環境變數建置：
+
+```powershell
+$env:DALAMUD_HOME = "C:\path\to\your\tc-dalamud"
+dotnet build .\HousePlayerList\HousePlayerList.csproj -c Release -p:Platform=x64
+```

@@ -1,0 +1,27 @@
+# .NET build artifacts
+bin/
+obj/
+TestResults/
+*.user
+*.suo
+*.cache
+*.log
+.vs/
+.vscode/
+.idea/
+
+# OS generated files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Downloaded TC Dalamud API 13 reference assemblies
+.tools/
+
+# Packaging outputs
+*.zip
+*.nupkg
+
+# Local Graphify cache
+graphify-out/
+
