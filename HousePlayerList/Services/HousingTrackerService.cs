@@ -6,6 +6,7 @@ using Dalamud.Game.ClientState.Objects;
 using Dalamud.Game.ClientState.Objects.SubKinds;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game;
+using FFXIVClientStructs.FFXIV.Client.Game.Character;
 using FFXIVClientStructs.FFXIV.Client.Graphics.Scene;
 using HousePlayerList.Core;
 using HousePlayerList.Models;
@@ -21,7 +22,7 @@ public readonly record struct CameraBasis(
     Vector3 Right,
     Vector3 Up);
 
-/// <summary>負責偵測房屋區域、維護屋內玩家清單快照與標記狀態。</summary>
+/// <summary>負責偵測房屋區域、維護屋內玩家清單快照、封鎖名單評估與標記狀態。</summary>
 public sealed class HousingTrackerService
 {
     private const uint TerritoryIntendedUseHousingOutdoor = 13;
@@ -34,8 +35,11 @@ public sealed class HousingTrackerService
     private readonly IDataManager dataManager;
     private readonly IPluginLog log;
     private readonly Configuration config;
+    private readonly PreBlockListService preBlockService;
+    private readonly HousingEvictionService evictionService;
 
     private readonly HashSet<uint> markedEntityIds = [];
+    private readonly HashSet<string> alertedBlockedKeys = new(StringComparer.Ordinal);
     private readonly List<HousePlayerInfo> players = [];
     private readonly PlayerEntranceDetector entranceDetector = new();
 
@@ -48,7 +52,9 @@ public sealed class HousingTrackerService
         ITargetManager targetManager,
         IDataManager dataManager,
         IPluginLog log,
-        Configuration config)
+        Configuration config,
+        PreBlockListService preBlockService,
+        HousingEvictionService evictionService)
     {
         this.clientState = clientState;
         this.objectTable = objectTable;
@@ -56,6 +62,8 @@ public sealed class HousingTrackerService
         this.dataManager = dataManager;
         this.log = log;
         this.config = config;
+        this.preBlockService = preBlockService;
+        this.evictionService = evictionService;
     }
 
     public HousingZoneKind CurrentZoneKind { get; private set; } = HousingZoneKind.None;
@@ -63,7 +71,18 @@ public sealed class HousingTrackerService
     public IReadOnlyList<HousePlayerInfo> Players => this.players;
     public Vector3 LocalPlayerPosition { get; private set; }
     public uint LocalPlayerEntityId { get; private set; }
+    public uint LocalPlayerOnlineStatusId { get; private set; }
+    public bool IsLocalPlayerAfk => this.LocalPlayerOnlineStatusId == PreBlockMatcher.OnlineStatusAfkId;
     public int MarkedCount => this.markedEntityIds.Count;
+    public int BlockedPlayerCount => this.players.Count(p => p.IsBlocked);
+
+    public AutoEvictionGateResult CurrentAutoEvictionGate => PreBlockMatcher.EvaluateAutoEvictionGate(
+        this.config.EnableAutoEviction,
+        this.CurrentZoneKind,
+        this.config.AutoEvictInOutdoorHousing,
+        this.config.AutoEvictOnlyWhenAfk,
+        this.LocalPlayerOnlineStatusId);
+
     public string CurrentZoneDisplayName => this.CurrentZoneKind switch
     {
         HousingZoneKind.Indoor => "房屋室內",
@@ -75,6 +94,7 @@ public sealed class HousingTrackerService
 
     public event Action<bool>? HousingStateChanged;
     public event Action<IReadOnlyList<HousePlayerInfo>, bool>? PlayersEntered;
+    public event Action<IReadOnlyList<HousePlayerInfo>>? BlockedPlayersDetected;
 
     public void Update()
     {
@@ -83,7 +103,9 @@ public sealed class HousingTrackerService
             this.SetZoneKind(HousingZoneKind.None);
             this.players.Clear();
             this.markedEntityIds.Clear();
+            this.alertedBlockedKeys.Clear();
             this.entranceDetector.Reset();
+            this.evictionService.ResetZoneSession();
             return;
         }
 
@@ -92,7 +114,9 @@ public sealed class HousingTrackerService
         {
             this.lastTerritoryType = territoryType;
             this.markedEntityIds.Clear();
+            this.alertedBlockedKeys.Clear();
             this.entranceDetector.Reset();
+            this.evictionService.ResetZoneSession();
         }
 
         var zoneKind = this.DetectZoneKind(territoryType);
@@ -101,10 +125,14 @@ public sealed class HousingTrackerService
         if (!this.IsInActiveZone)
         {
             this.players.Clear();
+            this.evictionService.Update(allowProcessQueue: false);
             return;
         }
 
         this.RefreshPlayers();
+
+        var allowEvictionQueue = this.CurrentZoneKind is HousingZoneKind.Indoor or HousingZoneKind.Outdoor;
+        this.evictionService.Update(allowProcessQueue: allowEvictionQueue);
     }
 
     public bool IsMarked(uint entityId) => this.markedEntityIds.Contains(entityId);
@@ -113,6 +141,9 @@ public sealed class HousingTrackerService
     {
         if (player.IsLocalPlayer)
             return false;
+
+        if (player.IsBlocked && this.config.AutoMarkBlockedPlayers)
+            return true;
 
         return this.config.MarkAllByDefault || this.markedEntityIds.Contains(player.EntityId);
     }
@@ -177,6 +208,18 @@ public sealed class HousingTrackerService
         return false;
     }
 
+    public HousePlayerInfo? FindPlayerByName(string query)
+    {
+        if (string.IsNullOrWhiteSpace(query))
+            return null;
+
+        var trimmed = query.Trim();
+        return this.players.FirstOrDefault(p =>
+                   !p.IsLocalPlayer && string.Equals(p.Name, trimmed, StringComparison.OrdinalIgnoreCase))
+               ?? this.players.FirstOrDefault(p =>
+                   !p.IsLocalPlayer && p.Name.Contains(trimmed, StringComparison.OrdinalIgnoreCase));
+    }
+
     public unsafe CameraBasis GetCameraBasis()
     {
         try
@@ -226,6 +269,8 @@ public sealed class HousingTrackerService
         if (newKind != this.CurrentZoneKind)
         {
             this.entranceDetector.Reset();
+            this.alertedBlockedKeys.Clear();
+            this.evictionService.ResetZoneSession();
         }
 
         this.CurrentZoneKind = newKind;
@@ -288,14 +333,19 @@ public sealed class HousingTrackerService
         if (localPlayer == null)
         {
             this.players.Clear();
+            this.LocalPlayerOnlineStatusId = 0;
             return;
         }
 
         this.LocalPlayerPosition = localPlayer.Position;
         this.LocalPlayerEntityId = localPlayer.EntityId;
+        this.LocalPlayerOnlineStatusId = localPlayer.OnlineStatus.RowId;
         var currentTargetId = this.targetManager.Target?.EntityId ?? 0u;
+        var autoEvictGate = this.CurrentAutoEvictionGate;
 
         var activeIds = new HashSet<uint>();
+        var currentBlockedKeys = new HashSet<string>(StringComparer.Ordinal);
+        List<HousePlayerInfo>? newlyDetectedBlocked = null;
         this.players.Clear();
 
         foreach (var obj in this.objectTable)
@@ -318,17 +368,23 @@ public sealed class HousingTrackerService
             var deltaY = pos.Y - this.LocalPlayerPosition.Y;
             var floorRelation = SpatialMath.ClassifyFloor(deltaY, this.config.FloorThreshold);
 
+            var name = pc.Name.TextValue;
             var worldName = pc.HomeWorld.IsValid ? pc.HomeWorld.Value.Name.ToString() : string.Empty;
             var jobAbbr = pc.ClassJob.IsValid ? pc.ClassJob.Value.Abbreviation.ToString() : string.Empty;
             var jobName = pc.ClassJob.IsValid ? pc.ClassJob.Value.Name.ToString() : string.Empty;
             var onlineStatusId = pc.OnlineStatus.RowId;
             var onlineStatusName = pc.OnlineStatus.IsValid ? pc.OnlineStatus.Value.Name.ToString() : string.Empty;
 
-            this.players.Add(new HousePlayerInfo
+            var (accountId, contentId) = ReadCharacterIds(pc);
+            var blockMatch = isLocal
+                ? BlockMatchInfo.None
+                : this.preBlockService.EvaluatePlayer(name, worldName, accountId, contentId);
+
+            var info = new HousePlayerInfo
             {
                 EntityId = entityId,
                 GameObjectId = pc.GameObjectId,
-                Name = pc.Name.TextValue,
+                Name = name,
                 HomeWorld = worldName,
                 JobAbbreviation = jobAbbr,
                 JobName = jobName,
@@ -342,13 +398,46 @@ public sealed class HousingTrackerService
                 IsMarked = this.markedEntityIds.Contains(entityId),
                 OnlineStatusId = onlineStatusId,
                 OnlineStatusName = onlineStatusName,
-            });
+                AccountId = accountId,
+                ContentId = contentId,
+                BlockMatch = blockMatch,
+            };
+
+            if (info.IsBlocked && !isLocal)
+            {
+                var trackKey = PreBlockMatcher.BuildPlayerTrackKey(contentId, name, worldName);
+                currentBlockedKeys.Add(trackKey);
+
+                if (this.alertedBlockedKeys.Add(trackKey))
+                {
+                    newlyDetectedBlocked ??= [];
+                    newlyDetectedBlocked.Add(info);
+                }
+
+                if (autoEvictGate == AutoEvictionGateResult.Allowed)
+                {
+                    this.evictionService.EnqueueAutoEviction(info);
+                }
+
+                var evictStatus = this.evictionService.GetPlayerStatus(info, autoEvictGate);
+                info = CloneWith(info, info.IsMarked, evictStatus);
+            }
+
+            this.players.Add(info);
         }
+
+        // 同步本場已提示封鎖鍵值，讓離屋後再次進屋的封鎖對象可重新觸發警示
+        this.alertedBlockedKeys.IntersectWith(currentBlockedKeys);
 
         // 清理已離開房屋或不在視野物件表的標記 ID
         if (this.markedEntityIds.Count > 0)
         {
             this.markedEntityIds.RemoveWhere(id => !activeIds.Contains(id));
+        }
+
+        if (newlyDetectedBlocked != null && newlyDetectedBlocked.Count > 0)
+        {
+            this.BlockedPlayersDetected?.Invoke(newlyDetectedBlocked);
         }
 
         var cooldownSeconds = Math.Clamp(this.config.EnterSoundCooldownSeconds, 0f, 60f);
@@ -368,6 +457,15 @@ public sealed class HousingTrackerService
         }
     }
 
+    private static unsafe (ulong AccountId, ulong ContentId) ReadCharacterIds(IPlayerCharacter pc)
+    {
+        if (pc.Address == nint.Zero)
+            return (0, 0);
+
+        var character = (Character*)pc.Address;
+        return (character->AccountId, character->ContentId);
+    }
+
     private void SyncMarkedFlags()
     {
         for (var i = 0; i < this.players.Count; i++)
@@ -376,26 +474,32 @@ public sealed class HousingTrackerService
             var marked = this.markedEntityIds.Contains(p.EntityId);
             if (p.IsMarked != marked)
             {
-                this.players[i] = new HousePlayerInfo
-                {
-                    EntityId = p.EntityId,
-                    GameObjectId = p.GameObjectId,
-                    Name = p.Name,
-                    HomeWorld = p.HomeWorld,
-                    JobAbbreviation = p.JobAbbreviation,
-                    JobName = p.JobName,
-                    Position = p.Position,
-                    Rotation = p.Rotation,
-                    Distance = p.Distance,
-                    HeightDelta = p.HeightDelta,
-                    FloorRelation = p.FloorRelation,
-                    IsLocalPlayer = p.IsLocalPlayer,
-                    IsTarget = p.IsTarget,
-                    IsMarked = marked,
-                    OnlineStatusId = p.OnlineStatusId,
-                    OnlineStatusName = p.OnlineStatusName,
-                };
+                this.players[i] = CloneWith(p, marked, p.EvictionStatus);
             }
         }
     }
+
+    private static HousePlayerInfo CloneWith(HousePlayerInfo p, bool isMarked, EvictionStatus evictionStatus) => new()
+    {
+        EntityId = p.EntityId,
+        GameObjectId = p.GameObjectId,
+        Name = p.Name,
+        HomeWorld = p.HomeWorld,
+        JobAbbreviation = p.JobAbbreviation,
+        JobName = p.JobName,
+        Position = p.Position,
+        Rotation = p.Rotation,
+        Distance = p.Distance,
+        HeightDelta = p.HeightDelta,
+        FloorRelation = p.FloorRelation,
+        IsLocalPlayer = p.IsLocalPlayer,
+        IsTarget = p.IsTarget,
+        IsMarked = isMarked,
+        OnlineStatusId = p.OnlineStatusId,
+        OnlineStatusName = p.OnlineStatusName,
+        AccountId = p.AccountId,
+        ContentId = p.ContentId,
+        BlockMatch = p.BlockMatch,
+        EvictionStatus = evictionStatus,
+    };
 }

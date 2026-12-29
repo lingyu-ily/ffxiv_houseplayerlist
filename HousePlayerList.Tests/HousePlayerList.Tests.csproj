@@ -16,8 +16,12 @@
   <!-- 直接編譯純邏輯原始檔，不需啟動遊戲或載入 Dalamud 執行期 -->
   <ItemGroup>
     <Compile Include="..\HousePlayerList\Models\HousePlayerInfo.cs" Link="Linked\HousePlayerInfo.cs" />
+    <Compile Include="..\HousePlayerList\Models\PreBlockEntry.cs" Link="Linked\PreBlockEntry.cs" />
     <Compile Include="..\HousePlayerList\Core\SpatialMath.cs" Link="Linked\SpatialMath.cs" />
     <Compile Include="..\HousePlayerList\Core\PlayerListProcessor.cs" Link="Linked\PlayerListProcessor.cs" />
     <Compile Include="..\HousePlayerList\Core\PlayerEntranceDetector.cs" Link="Linked\PlayerEntranceDetector.cs" />
+    <Compile Include="..\HousePlayerList\Core\PreBlockMatcher.cs" Link="Linked\PreBlockMatcher.cs" />
+    <Compile Include="..\HousePlayerList\Core\PreBlockTextCodec.cs" Link="Linked\PreBlockTextCodec.cs" />
+    <Compile Include="..\HousePlayerList\Core\ContextMenuMatcher.cs" Link="Linked\ContextMenuMatcher.cs" />
   </ItemGroup>
 </Project>

@@ -46,4 +46,49 @@ public sealed class PlayerListProcessorTests
         Assert.Single(byWorld);
         Assert.Equal("Alice", byWorld[0].Name);
     }
+
+    [Fact]
+    public void FilterAndSort_CanFilterOnlyBlocked_PinBlockedFirst_AndSearchBlockNote()
+    {
+        var players = new List<HousePlayerInfo>
+        {
+            new() { EntityId = 1, Name = "Normal", Distance = 2.0f, IsMarked = true },
+            new()
+            {
+                EntityId = 2,
+                Name = "Intruder",
+                Distance = 15.0f,
+                BlockMatch = new BlockMatchInfo(
+                    BlockMatchSource.CustomPreBlock,
+                    new PreBlockEntry { Name = "Intruder", Note = "惡意刷頻" }),
+            },
+        };
+
+        var pinned = PlayerListProcessor.FilterAndSort(
+            players,
+            string.Empty,
+            PlayerSortMode.DistanceAsc,
+            pinnedMarkedFirst: true,
+            onlyBlocked: false,
+            pinBlockedFirst: true);
+        Assert.Equal("Intruder", pinned[0].Name);
+
+        var onlyBlocked = PlayerListProcessor.FilterAndSort(
+            players,
+            string.Empty,
+            PlayerSortMode.DistanceAsc,
+            pinnedMarkedFirst: false,
+            onlyBlocked: true,
+            pinBlockedFirst: false);
+        Assert.Single(onlyBlocked);
+        Assert.Equal("Intruder", onlyBlocked[0].Name);
+
+        var byNote = PlayerListProcessor.FilterAndSort(
+            players,
+            "刷頻",
+            PlayerSortMode.DistanceAsc,
+            pinnedMarkedFirst: false);
+        Assert.Single(byNote);
+        Assert.Equal("Intruder", byNote[0].Name);
+    }
 }

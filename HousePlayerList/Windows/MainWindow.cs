@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Windowing;
@@ -22,29 +24,42 @@ public sealed class MainWindow : Window
     private readonly Configuration config;
     private readonly HousingTrackerService tracker;
     private readonly RadarRenderer radarRenderer;
+    private readonly PreBlockListService preBlockService;
+    private readonly HousingEvictionService evictionService;
     private readonly Action openConfigAction;
 
     private string searchQuery = string.Empty;
     private bool pushedCompactNoBgStyles;
 
+    // 快速加入預先封鎖彈窗狀態
+    private bool openQuickBlockPopup;
+    private string quickBlockName = string.Empty;
+    private string quickBlockWorld = string.Empty;
+    private bool quickBlockRestrictWorld = true;
+    private string quickBlockNote = string.Empty;
+
     public MainWindow(
         Configuration config,
         HousingTrackerService tracker,
         RadarRenderer radarRenderer,
+        PreBlockListService preBlockService,
+        HousingEvictionService evictionService,
         Action openConfigAction)
         : base("房屋玩家列表###HousePlayerListMain")
     {
         this.config = config;
         this.tracker = tracker;
         this.radarRenderer = radarRenderer;
+        this.preBlockService = preBlockService;
+        this.evictionService = evictionService;
         this.openConfigAction = openConfigAction;
 
         this.SizeConstraints = new WindowSizeConstraints
         {
-            MinimumSize = new Vector2(360, 280),
-            MaximumSize = new Vector2(900, 1200),
+            MinimumSize = new Vector2(390, 280),
+            MaximumSize = new Vector2(960, 1200),
         };
-        this.Size = new Vector2(430, 520);
+        this.Size = new Vector2(465, 560);
         this.SizeCondition = ImGuiCond.FirstUseEver;
     }
 
@@ -85,8 +100,8 @@ public sealed class MainWindow : Window
         {
             this.SizeConstraints = new WindowSizeConstraints
             {
-                MinimumSize = new Vector2(360, 280),
-                MaximumSize = new Vector2(900, 1200),
+                MinimumSize = new Vector2(390, 280),
+                MaximumSize = new Vector2(960, 1200),
             };
             this.Flags = ImGuiWindowFlags.None;
             this.BgAlpha = null;
@@ -132,6 +147,11 @@ public sealed class MainWindow : Window
 
         this.DrawToolbar();
 
+        if (this.config.ShowBlockedPlayersPanel)
+        {
+            this.DrawBlockedAlertPanel();
+        }
+
         if (this.config.ShowRadar)
         {
             if (ImGui.CollapsingHeader("2D 房屋平面雷達", ImGuiTreeNodeFlags.DefaultOpen))
@@ -142,6 +162,7 @@ public sealed class MainWindow : Window
         }
 
         this.DrawPlayerTable();
+        this.DrawQuickBlockPopup();
     }
 
     private void DrawHeaderBar()
@@ -152,7 +173,14 @@ public sealed class MainWindow : Window
 
         ImGui.TextColored(zoneColor, $"● {this.tracker.CurrentZoneDisplayName}");
         ImGui.SameLine();
-        ImGui.TextDisabled($"| 屋內人數：{this.tracker.Players.Count}  已標記：{(this.config.MarkAllByDefault ? "全部" : this.tracker.MarkedCount.ToString())}");
+        ImGui.TextDisabled($"| 人數：{this.tracker.Players.Count}  標記：{(this.config.MarkAllByDefault ? "全部" : this.tracker.MarkedCount.ToString())}");
+
+        var blockedCount = this.tracker.BlockedPlayerCount;
+        if (blockedCount > 0)
+        {
+            ImGui.SameLine();
+            ImGui.TextColored(this.config.BlockedHighlightColor, $"| 封鎖：{blockedCount}");
+        }
 
         var style = ImGui.GetStyle();
         var compactWidth = ImGui.CalcTextSize("簡化").X + (style.FramePadding.X * 2f);
@@ -186,6 +214,98 @@ public sealed class MainWindow : Window
         }
     }
 
+    private void DrawBlockedAlertPanel()
+    {
+        var blockedPlayers = this.tracker.Players.Where(p => p.IsBlocked && !p.IsLocalPlayer).ToList();
+        if (blockedPlayers.Count == 0)
+            return;
+
+        ImGui.PushStyleColor(ImGuiCol.Header, new Vector4(0.55f, 0.12f, 0.12f, 0.85f));
+        ImGui.PushStyleColor(ImGuiCol.HeaderHovered, new Vector4(0.68f, 0.16f, 0.16f, 0.92f));
+        ImGui.PushStyleColor(ImGuiCol.HeaderActive, new Vector4(0.75f, 0.20f, 0.20f, 1.0f));
+        var open = ImGui.CollapsingHeader($"封鎖名單警示（屋內命中 {blockedPlayers.Count} 人）###BlockedAlertPanel", ImGuiTreeNodeFlags.DefaultOpen);
+        ImGui.PopStyleColor(3);
+
+        if (!open)
+            return;
+
+        foreach (var player in blockedPlayers)
+        {
+            ImGui.PushID($"BlockedPanel_{player.EntityId}");
+
+            var targetLabel = string.IsNullOrEmpty(player.HomeWorld)
+                ? player.Name
+                : $"{player.Name}@{player.HomeWorld}";
+
+            ImGui.TextColored(this.config.BlockedHighlightColor, $"● {targetLabel}");
+            ImGui.SameLine();
+            ImGui.TextDisabled($"[{player.BlockMatch.SourceSummary}]");
+
+            var statusText = FormatEvictionStatus(player.EvictionStatus);
+            if (!string.IsNullOrEmpty(statusText))
+            {
+                ImGui.SameLine();
+                ImGui.TextDisabled($"({statusText})");
+            }
+
+            if (!string.IsNullOrEmpty(player.BlockMatch.Note))
+            {
+                ImGui.Indent(12f);
+                ImGui.TextDisabled($"備註：{player.BlockMatch.Note}");
+                ImGui.Unindent(12f);
+            }
+
+            ImGui.Indent(12f);
+            var canEvictZone = this.tracker.CurrentZoneKind is HousingZoneKind.Indoor or HousingZoneKind.Outdoor;
+            if (!canEvictZone)
+                ImGui.BeginDisabled();
+
+            if (ImGui.SmallButton("立即驅離"))
+            {
+                this.evictionService.EnqueueManualEviction(player);
+            }
+
+            if (!canEvictZone)
+                ImGui.EndDisabled();
+
+            ImGui.SameLine();
+            if (player.EvictionStatus is EvictionStatus.SkippedManually or EvictionStatus.SkippedNoPermission)
+            {
+                if (ImGui.SmallButton("允許重試"))
+                {
+                    this.evictionService.ClearSkipForPlayer(player);
+                }
+            }
+            else
+            {
+                if (ImGui.SmallButton("本次略過"))
+                {
+                    this.evictionService.MarkManuallySkipped(player);
+                }
+            }
+
+            if (player.BlockMatch.MatchedEntry != null)
+            {
+                ImGui.SameLine();
+                if (ImGui.SmallButton("移出預先名單"))
+                {
+                    this.preBlockService.RemoveEntry(player.BlockMatch.MatchedEntry);
+                }
+            }
+
+            ImGui.SameLine();
+            if (ImGui.SmallButton("選取"))
+            {
+                this.tracker.TargetPlayer(player.EntityId);
+            }
+
+            ImGui.Unindent(12f);
+            ImGui.PopID();
+        }
+
+        ImGui.Spacing();
+    }
+
     private void DrawCompactView()
     {
         this.DrawCompactContextMenu();
@@ -205,11 +325,16 @@ public sealed class MainWindow : Window
             this.tracker.Players,
             string.Empty,
             this.config.SortMode,
-            this.config.PinnedMarkedFirst);
+            this.config.PinnedMarkedFirst,
+            onlyBlocked: this.config.FilterOnlyBlockedPlayers,
+            pinBlockedFirst: this.config.PinBlockedFirst);
 
         if (sorted.Count == 0)
         {
-            DrawStyledText("目前屋內沒有其他玩家", mutedColor, useShadow);
+            DrawStyledText(
+                this.config.FilterOnlyBlockedPlayers ? "目前屋內沒有已封鎖玩家" : "目前屋內沒有其他玩家",
+                mutedColor,
+                useShadow);
             return;
         }
 
@@ -261,10 +386,12 @@ public sealed class MainWindow : Window
                 var isMarked = this.tracker.ShouldRenderMarker(player);
                 if (!player.IsLocalPlayer)
                 {
-                    var dotSymbol = isMarked ? "●" : "○";
-                    var dotColor = player.IsTarget
-                        ? ImGui.ColorConvertFloat4ToU32(this.config.TargetHighlightColor)
-                        : (isMarked ? ImGui.ColorConvertFloat4ToU32(this.config.MarkerColor) : unmarkedDotCol);
+                    var dotSymbol = player.IsBlocked ? "■" : (isMarked ? "●" : "○");
+                    var dotColor = player.IsBlocked
+                        ? ImGui.ColorConvertFloat4ToU32(this.config.BlockedHighlightColor)
+                        : (player.IsTarget
+                            ? ImGui.ColorConvertFloat4ToU32(this.config.TargetHighlightColor)
+                            : (isMarked ? ImGui.ColorConvertFloat4ToU32(this.config.MarkerColor) : unmarkedDotCol));
                     var dotPos = new Vector2(rowStart.X + 1f, rowStart.Y + 2f);
                     if (useShadow)
                     {
@@ -297,13 +424,16 @@ public sealed class MainWindow : Window
                 var rightText = this.BuildCompactMetaText(player);
                 var rightTextWidth = string.IsNullOrEmpty(rightText) ? 0f : ImGui.CalcTextSize(rightText).X + 8f;
 
-                var displayName = this.config.ShowHomeWorld && !string.IsNullOrEmpty(player.HomeWorld)
+                var baseName = this.config.ShowHomeWorld && !string.IsNullOrEmpty(player.HomeWorld)
                     ? $"{player.Name}@{player.HomeWorld}"
                     : player.Name;
+                var displayName = player.IsBlocked ? $"[封] {baseName}" : baseName;
 
-                var nameColor = player.IsTarget
-                    ? this.config.TargetHighlightColor
-                    : (isMarked ? this.config.MarkerColor : defaultTextColor);
+                var nameColor = player.IsBlocked
+                    ? this.config.BlockedHighlightColor
+                    : (player.IsTarget
+                        ? this.config.TargetHighlightColor
+                        : (isMarked ? this.config.MarkerColor : defaultTextColor));
                 var nameColU32 = ImGui.ColorConvertFloat4ToU32(nameColor);
 
                 var namePos = new Vector2(textAreaStart.X + 2f, textAreaStart.Y + 2f);
@@ -370,6 +500,29 @@ public sealed class MainWindow : Window
         if (ImGui.MenuItem("鎖定視窗位置與大小", string.Empty, lockWin))
         {
             this.config.CompactLockWindow = !lockWin;
+            this.config.Save();
+        }
+
+        ImGui.Separator();
+
+        var autoEvict = this.config.EnableAutoEviction;
+        if (ImGui.MenuItem("啟用入屋自動驅離", string.Empty, autoEvict))
+        {
+            this.config.EnableAutoEviction = !autoEvict;
+            this.config.Save();
+        }
+
+        var afkOnly = this.config.AutoEvictOnlyWhenAfk;
+        if (ImGui.MenuItem("僅在離開（AFK）狀態自動驅離", string.Empty, afkOnly))
+        {
+            this.config.AutoEvictOnlyWhenAfk = !afkOnly;
+            this.config.Save();
+        }
+
+        var onlyBlocked = this.config.FilterOnlyBlockedPlayers;
+        if (ImGui.MenuItem("僅顯示已封鎖玩家", string.Empty, onlyBlocked))
+        {
+            this.config.FilterOnlyBlockedPlayers = !onlyBlocked;
             this.config.Save();
         }
 
@@ -473,6 +626,16 @@ public sealed class MainWindow : Window
             ImGui.TextDisabled($"職業：{player.JobName} ({player.JobAbbreviation})");
         if (!string.IsNullOrEmpty(player.OnlineStatusName))
             ImGui.TextDisabled($"狀態：{player.OnlineStatusName}");
+        if (player.IsBlocked)
+        {
+            ImGui.TextColored(this.config.BlockedHighlightColor, $"封鎖命中：{player.BlockMatch.SourceSummary}");
+            if (!string.IsNullOrEmpty(player.BlockMatch.Note))
+                ImGui.TextUnformatted($"封鎖備註：{player.BlockMatch.Note}");
+            var evictText = FormatEvictionStatus(player.EvictionStatus);
+            if (!string.IsNullOrEmpty(evictText))
+                ImGui.TextDisabled($"驅離狀態：{evictText}");
+        }
+
         ImGui.TextDisabled($"座標：({player.Position.X:0.0}, {player.Position.Y:0.0}, {player.Position.Z:0.0})");
         ImGui.TextDisabled($"距離：{player.Distance:0.1}m（高度差 {player.HeightDelta:+0.0;-0.0;0.0}m）");
         ImGui.TextDisabled(isCompact
@@ -510,8 +673,47 @@ public sealed class MainWindow : Window
             this.config.Save();
         }
 
+        // 第二排：自動驅離與已封鎖玩家快速開關
+        var autoEvict = this.config.EnableAutoEviction;
+        if (ImGui.Checkbox("自動驅離", ref autoEvict))
+        {
+            this.config.EnableAutoEviction = autoEvict;
+            this.config.Save();
+        }
+
+        if (ImGui.IsItemHovered())
+        {
+            var mode = this.config.AutoEvictRequireManualConfirm ? "半自動（停在確認視窗）" : "全自動";
+            var afkCond = this.config.AutoEvictOnlyWhenAfk ? "僅離開（AFK）狀態" : "不限在線狀態";
+            ImGui.SetTooltip($"名單內玩家進屋時自動觸發驅離\n模式：{mode}\n條件：{afkCond}");
+        }
+
+        ImGui.SameLine();
+        var afkOnly = this.config.AutoEvictOnlyWhenAfk;
+        if (ImGui.Checkbox("僅離開時", ref afkOnly))
+        {
+            this.config.AutoEvictOnlyWhenAfk = afkOnly;
+            this.config.Save();
+        }
+
+        if (ImGui.IsItemHovered())
+        {
+            ImGui.SetTooltip($"勾選後僅在自己處於「離開（AFK）」狀態時才自動驅離\n目前自己狀態：{(this.tracker.IsLocalPlayerAfk ? "離開（AFK）" : "非離開")}");
+        }
+
+        ImGui.SameLine();
+        var onlyBlocked = this.config.FilterOnlyBlockedPlayers;
+        if (ImGui.Checkbox("僅看已封鎖", ref onlyBlocked))
+        {
+            this.config.FilterOnlyBlockedPlayers = onlyBlocked;
+            this.config.Save();
+        }
+
+        ImGui.SameLine();
+        this.DrawAutoEvictionStatusBadge();
+
         ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X * 0.55f);
-        ImGui.InputTextWithHint("##SearchPlayer", "搜尋名稱 / 職業 / 伺服器...", ref this.searchQuery, 64);
+        ImGui.InputTextWithHint("##SearchPlayer", "搜尋名稱 / 職業 / 伺服器 / 備註...", ref this.searchQuery, 64);
 
         ImGui.SameLine();
         ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X);
@@ -525,19 +727,44 @@ public sealed class MainWindow : Window
         ImGui.Spacing();
     }
 
+    private void DrawAutoEvictionStatusBadge()
+    {
+        var gate = this.tracker.CurrentAutoEvictionGate;
+        switch (gate)
+        {
+            case AutoEvictionGateResult.Allowed:
+                var activeLabel = this.config.AutoEvictRequireManualConfirm ? "[半自動待命]" : "[監控中]";
+                ImGui.TextColored(new Vector4(0.35f, 0.95f, 0.55f, 1.0f), activeLabel);
+                break;
+
+            case AutoEvictionGateResult.NotAfk:
+                ImGui.TextColored(new Vector4(1.00f, 0.80f, 0.30f, 1.0f), "[待命:非離開]");
+                break;
+
+            case AutoEvictionGateResult.ZoneNotAllowed:
+                ImGui.TextDisabled("[此區不驅離]");
+                break;
+        }
+    }
+
     private void DrawPlayerTable()
     {
         var sorted = PlayerListProcessor.FilterAndSort(
             this.tracker.Players,
             this.searchQuery,
             this.config.SortMode,
-            this.config.PinnedMarkedFirst);
+            this.config.PinnedMarkedFirst,
+            onlyBlocked: this.config.FilterOnlyBlockedPlayers,
+            pinBlockedFirst: this.config.PinBlockedFirst);
 
         if (sorted.Count == 0)
         {
-            ImGui.TextDisabled(string.IsNullOrWhiteSpace(this.searchQuery)
-                ? "目前屋內沒有其他玩家。"
-                : "找不到符合搜尋條件的玩家。");
+            if (this.config.FilterOnlyBlockedPlayers)
+                ImGui.TextDisabled("目前屋內沒有符合封鎖名單的玩家。");
+            else
+                ImGui.TextDisabled(string.IsNullOrWhiteSpace(this.searchQuery)
+                    ? "目前屋內沒有其他玩家。"
+                    : "找不到符合搜尋條件的玩家。");
             return;
         }
 
@@ -556,11 +783,13 @@ public sealed class MainWindow : Window
         ImGui.TableSetupColumn("玩家名稱", ImGuiTableColumnFlags.WidthStretch, 2.2f);
         if (this.config.ShowJob)
             ImGui.TableSetupColumn("職業", ImGuiTableColumnFlags.WidthFixed, 52f);
-        ImGui.TableSetupColumn("距離 / 樓層", ImGuiTableColumnFlags.WidthFixed, 108f);
+        ImGui.TableSetupColumn("距離 / 樓層", ImGuiTableColumnFlags.WidthFixed, 102f);
         if (this.config.ShowCoordinates)
-            ImGui.TableSetupColumn("座標 (X, Y, Z)", ImGuiTableColumnFlags.WidthFixed, 120f);
-        ImGui.TableSetupColumn("操作", ImGuiTableColumnFlags.WidthFixed, 54f);
+            ImGui.TableSetupColumn("座標 (X, Y, Z)", ImGuiTableColumnFlags.WidthFixed, 118f);
+        ImGui.TableSetupColumn("操作", ImGuiTableColumnFlags.WidthFixed, 96f);
         ImGui.TableHeadersRow();
+
+        var canEvictZone = this.tracker.CurrentZoneKind is HousingZoneKind.Indoor or HousingZoneKind.Outdoor;
 
         foreach (var player in sorted)
         {
@@ -573,7 +802,7 @@ public sealed class MainWindow : Window
             {
                 ImGui.TextDisabled("自己");
             }
-            else if (this.config.MarkAllByDefault)
+            else if (this.config.MarkAllByDefault || (player.IsBlocked && this.config.AutoMarkBlockedPlayers))
             {
                 var always = true;
                 ImGui.BeginDisabled();
@@ -591,12 +820,18 @@ public sealed class MainWindow : Window
 
             // 欄位 2：玩家名稱（點擊選取目標）
             ImGui.TableNextColumn();
-            var displayName = this.config.ShowHomeWorld && !string.IsNullOrEmpty(player.HomeWorld)
+            var baseName = this.config.ShowHomeWorld && !string.IsNullOrEmpty(player.HomeWorld)
                 ? $"{player.Name}@{player.HomeWorld}"
                 : player.Name;
+            var displayName = player.IsBlocked ? $"[封] {baseName}" : baseName;
 
             var pushedColor = false;
-            if (player.IsTarget)
+            if (player.IsBlocked)
+            {
+                ImGui.PushStyleColor(ImGuiCol.Text, this.config.BlockedHighlightColor);
+                pushedColor = true;
+            }
+            else if (player.IsTarget)
             {
                 ImGui.PushStyleColor(ImGuiCol.Text, this.config.TargetHighlightColor);
                 pushedColor = true;
@@ -646,11 +881,58 @@ public sealed class MainWindow : Window
                 ImGui.TextDisabled($"{player.Position.X:0.0}, {player.Position.Y:0.0}, {player.Position.Z:0.0}");
             }
 
-            // 欄位 6：選取目標按鈕
+            // 欄位 6：快速操作（選取 / 加入封鎖或立即驅離）
             ImGui.TableNextColumn();
-            if (ImGui.SmallButton("選取"))
+            if (ImGui.SmallButton("選"))
             {
                 this.tracker.TargetPlayer(player.EntityId);
+            }
+
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("選取為遊戲目標");
+
+            if (!player.IsLocalPlayer)
+            {
+                ImGui.SameLine();
+                if (!player.BlockMatch.IsCustomPreBlocked)
+                {
+                    if (ImGui.SmallButton("封"))
+                    {
+                        this.quickBlockName = player.Name;
+                        this.quickBlockWorld = player.HomeWorld;
+                        this.quickBlockRestrictWorld = !string.IsNullOrWhiteSpace(player.HomeWorld);
+                        this.quickBlockNote = string.Empty;
+                        this.openQuickBlockPopup = true;
+                    }
+
+                    if (ImGui.IsItemHovered())
+                        ImGui.SetTooltip("加入預先封鎖名單（可填寫備註）");
+                }
+                else
+                {
+                    if (ImGui.SmallButton("解"))
+                    {
+                        if (player.BlockMatch.MatchedEntry != null)
+                        {
+                            this.preBlockService.RemoveEntry(player.BlockMatch.MatchedEntry);
+                        }
+                    }
+
+                    if (ImGui.IsItemHovered())
+                        ImGui.SetTooltip("從自訂預先封鎖名單移除");
+                }
+
+                if (canEvictZone)
+                {
+                    ImGui.SameLine();
+                    if (ImGui.SmallButton("驅"))
+                    {
+                        this.evictionService.EnqueueManualEviction(player);
+                    }
+
+                    if (ImGui.IsItemHovered())
+                        ImGui.SetTooltip("立即對此玩家執行房屋驅離");
+                }
             }
 
             ImGui.PopID();
@@ -658,4 +940,55 @@ public sealed class MainWindow : Window
 
         ImGui.EndTable();
     }
+
+    private void DrawQuickBlockPopup()
+    {
+        if (this.openQuickBlockPopup)
+        {
+            ImGui.OpenPopup("加入預先封鎖名單###QuickPreBlockPopup");
+            this.openQuickBlockPopup = false;
+        }
+
+        var open = true;
+        if (!ImGui.BeginPopupModal("加入預先封鎖名單###QuickPreBlockPopup", ref open, ImGuiWindowFlags.AlwaysAutoResize))
+            return;
+
+        ImGui.TextUnformatted($"玩家：{this.quickBlockName}");
+        if (!string.IsNullOrWhiteSpace(this.quickBlockWorld))
+        {
+            ImGui.Checkbox($"限定伺服器（{this.quickBlockWorld}）", ref this.quickBlockRestrictWorld);
+        }
+
+        ImGui.SetNextItemWidth(280f);
+        ImGui.InputTextWithHint("備註", "選填封鎖原因或對象說明...", ref this.quickBlockNote, 128);
+
+        ImGui.Spacing();
+        if (ImGui.Button("加入預先封鎖名單", new Vector2(145f, 0f)))
+        {
+            var world = this.quickBlockRestrictWorld ? this.quickBlockWorld : string.Empty;
+            this.preBlockService.AddOrUpdate(this.quickBlockName, world, this.quickBlockNote);
+            ImGui.CloseCurrentPopup();
+        }
+
+        ImGui.SameLine();
+        if (ImGui.Button("取消", new Vector2(80f, 0f)))
+        {
+            ImGui.CloseCurrentPopup();
+        }
+
+        ImGui.EndPopup();
+    }
+
+    private static string FormatEvictionStatus(EvictionStatus status) => status switch
+    {
+        EvictionStatus.Queued => "排隊驅離中",
+        EvictionStatus.InProgress => "正在執行驅離...",
+        EvictionStatus.AwaitingManualConfirm => "等待手動確認",
+        EvictionStatus.Succeeded => "已送出驅離",
+        EvictionStatus.CoolingDown => "冷卻中",
+        EvictionStatus.SkippedNoPermission => "略過（無權限/已達上限）",
+        EvictionStatus.SkippedManually => "已手動略過",
+        EvictionStatus.WaitingForAfk => "待命（非離開狀態）",
+        _ => string.Empty,
+    };
 }

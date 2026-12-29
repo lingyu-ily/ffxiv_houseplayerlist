@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 using Dalamud.Configuration;
 using Dalamud.Plugin;
@@ -62,6 +63,30 @@ public sealed class Configuration : IPluginConfiguration
     public bool CompactLockWindow { get; set; } = false;
     public bool CompactShowDistance { get; set; } = true;
     public bool CompactShowJob { get; set; } = false;
+
+    // 預先封鎖名單與自動驅離設定
+    public List<PreBlockEntry> PreBlockEntries { get; set; } = [];
+    public bool MergeGameBlacklist { get; set; } = true;
+    public bool EnableAutoEviction { get; set; } = false;
+    public bool AutoEvictOnlyWhenAfk { get; set; } = false;
+    public bool AutoEvictRequireManualConfirm { get; set; } = false;
+    public bool AutoEvictInOutdoorHousing { get; set; } = false;
+    public float AutoEvictCooldownSeconds { get; set; } = 15.0f;
+    public int AutoEvictMaxRetriesPerVisit { get; set; } = 2;
+
+    // 封鎖玩家顯示與警示設定
+    public bool ShowBlockedPlayersPanel { get; set; } = true;
+    public bool FilterOnlyBlockedPlayers { get; set; } = false;
+    public bool PinBlockedFirst { get; set; } = true;
+    public bool AutoMarkBlockedPlayers { get; set; } = true;
+    public bool EnableBlockedAlertSound { get; set; } = true;
+    public int BlockedAlertSoundId { get; set; } = 6;
+    public bool PrintEvictionChatMessages { get; set; } = true;
+    public Vector4 BlockedHighlightColor { get; set; } = new(1.00f, 0.28f, 0.28f, 1.00f);
+
+    // 進階：右鍵選單多語系匹配關鍵字（空值時使用內建多語系關鍵字）
+    public string CustomEvictMainMenuKeywords { get; set; } = string.Empty;
+    public string CustomEvictSubMenuKeywords { get; set; } = string.Empty;
 
     [NonSerialized]
     private IDalamudPluginInterface? pluginInterface;

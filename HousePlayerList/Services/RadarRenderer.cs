@@ -44,6 +44,7 @@ public sealed class RadarRenderer
         var normalPlayerCol = ImGui.ColorConvertFloat4ToU32(new Vector4(0.85f, 0.90f, 0.96f, 0.92f));
         var markedCol = ImGui.ColorConvertFloat4ToU32(this.config.MarkerColor);
         var targetCol = ImGui.ColorConvertFloat4ToU32(this.config.TargetHighlightColor);
+        var blockedCol = ImGui.ColorConvertFloat4ToU32(this.config.BlockedHighlightColor);
         var shadowCol = ImGui.ColorConvertFloat4ToU32(new Vector4(0f, 0f, 0f, 0.85f));
 
         // 雷達圓底與距離同心圓
@@ -81,21 +82,24 @@ public sealed class RadarRenderer
 
             var dotPos = center + proj.Offset;
             var isHighlighted = this.tracker.ShouldRenderMarker(player);
-            var col = player.IsTarget ? targetCol : (isHighlighted ? markedCol : normalPlayerCol);
-            var dotSize = isHighlighted || player.IsTarget ? 5.0f : 3.8f;
+            var col = player.IsBlocked
+                ? blockedCol
+                : (player.IsTarget ? targetCol : (isHighlighted ? markedCol : normalPlayerCol));
+            var dotSize = player.IsBlocked || isHighlighted || player.IsTarget ? 5.0f : 3.8f;
 
-            if (isHighlighted || player.IsTarget)
+            if (player.IsBlocked || isHighlighted || player.IsTarget)
             {
                 drawList.AddCircle(dotPos, dotSize + 3.0f, col, 16, 1.5f);
             }
 
             DrawFloorShape(drawList, dotPos, dotSize, player.FloorRelation, col);
 
-            if (this.config.ShowRadarLabelsForMarked && (isHighlighted || player.IsTarget))
+            if (this.config.ShowRadarLabelsForMarked && (player.IsBlocked || isHighlighted || player.IsTarget))
             {
                 var labelPos = dotPos + new Vector2(7f, -7f);
-                drawList.AddText(labelPos + new Vector2(1f, 1f), shadowCol, player.Name);
-                drawList.AddText(labelPos, col, player.Name);
+                var labelText = player.IsBlocked ? $"[封] {player.Name}" : player.Name;
+                drawList.AddText(labelPos + new Vector2(1f, 1f), shadowCol, labelText);
+                drawList.AddText(labelPos, col, labelText);
             }
         }
 

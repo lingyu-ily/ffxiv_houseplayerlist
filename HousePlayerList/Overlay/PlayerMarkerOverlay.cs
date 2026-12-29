@@ -52,6 +52,7 @@ public sealed class PlayerMarkerOverlay
 
         var markerCol = ImGui.ColorConvertFloat4ToU32(this.config.MarkerColor);
         var targetCol = ImGui.ColorConvertFloat4ToU32(this.config.TargetHighlightColor);
+        var blockedCol = ImGui.ColorConvertFloat4ToU32(this.config.BlockedHighlightColor);
         var tracerCol = ImGui.ColorConvertFloat4ToU32(this.config.TracerColor);
         var bgCol = ImGui.ColorConvertFloat4ToU32(new Vector4(0.05f, 0.07f, 0.11f, 0.78f));
         var textCol = ImGui.ColorConvertFloat4ToU32(new Vector4(1f, 1f, 1f, 0.98f));
@@ -61,7 +62,9 @@ public sealed class PlayerMarkerOverlay
             if (!this.tracker.ShouldRenderMarker(player))
                 continue;
 
-            var color = player.IsTarget ? targetCol : markerCol;
+            var color = player.IsBlocked
+                ? blockedCol
+                : (player.IsTarget ? targetCol : markerCol);
             var feetWorld = player.Position;
             var headWorld = feetWorld + new Vector3(0f, this.config.MarkerHeightOffset, 0f);
 
@@ -81,7 +84,10 @@ public sealed class PlayerMarkerOverlay
 
                 if (this.config.ShowTracerLine)
                 {
-                    drawList.AddLine(tracerStart, headScreen, player.IsTarget ? WithAlpha(targetCol, 0.65f) : tracerCol, 1.5f);
+                    var lineCol = player.IsBlocked
+                        ? WithAlpha(blockedCol, 0.72f)
+                        : (player.IsTarget ? WithAlpha(targetCol, 0.65f) : tracerCol);
+                    drawList.AddLine(tracerStart, headScreen, lineCol, 1.5f);
                 }
 
                 // 頭頂菱形標記
@@ -120,7 +126,7 @@ public sealed class PlayerMarkerOverlay
 
     private string BuildMarkerLabel(HousePlayerInfo player)
     {
-        var label = player.Name;
+        var label = player.IsBlocked ? $"[封鎖] {player.Name}" : player.Name;
         if (this.config.ShowDistanceOnMarker)
         {
             label += $" ({player.Distance:0.0}m)";

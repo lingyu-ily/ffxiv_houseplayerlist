@@ -48,4 +48,9 @@ public sealed class HousePlayerInfo
     public bool IsMarked { get; init; }
     public uint OnlineStatusId { get; init; }
     public string OnlineStatusName { get; init; } = string.Empty;
+    public ulong AccountId { get; init; }
+    public ulong ContentId { get; init; }
+    public BlockMatchInfo BlockMatch { get; init; } = BlockMatchInfo.None;
+    public EvictionStatus EvictionStatus { get; init; } = EvictionStatus.None;
+    public bool IsBlocked => this.BlockMatch.IsBlocked;
 }
