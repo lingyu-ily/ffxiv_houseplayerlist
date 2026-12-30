@@ -3,7 +3,7 @@
   <PropertyGroup>
     <AssemblyName>HousePlayerList</AssemblyName>
     <RootNamespace>HousePlayerList</RootNamespace>
-    <Version>1.0.0.0</Version>
+    <Version>1.0.1.0</Version>
     <Authors>HousePlayerList</Authors>
     <Description>在房屋內時顯示屋內玩家列表，並提供 3D 位置標記與 2D 平面雷達的 FFXIV 繁中服 Dalamud 插件。</Description>
     <TargetFramework>net9.0-windows</TargetFramework>

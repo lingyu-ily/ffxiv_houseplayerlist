@@ -10,7 +10,11 @@ namespace HousePlayerList.Services;
 public readonly record struct GameBlacklistSnapshot(
     bool IsAvailable,
     int Count,
-    IReadOnlyList<string> CharacterNames);
+    int MaxCount,
+    IReadOnlyList<string> CharacterNames)
+{
+    public bool IsFull => this.IsAvailable && this.MaxCount > 0 && this.Count >= this.MaxCount;
+}
 
 /// <summary>透過 FFXIVClientStructs 讀取 FFXIV 7.30 遊戲內建黑名單（InfoProxyBlacklist）。</summary>
 public sealed class GameBlacklistService
@@ -49,17 +53,41 @@ public sealed class GameBlacklistService
         }
     }
 
-    /// <summary>取得目前遊戲內建黑名單的筆數與角色名稱清單（供設定頁預覽）。</summary>
+    /// <summary>檢查遊戲內建黑名單是否已達容量上限（通常為 200 筆）。</summary>
+    public unsafe bool IsBlacklistFull(out int count, out int maxCount)
+    {
+        count = 0;
+        maxCount = 0;
+
+        try
+        {
+            var proxy = InfoProxyBlacklist.Instance();
+            if (proxy == null)
+                return false;
+
+            maxCount = proxy->BlockedCharacters.Length;
+            count = Math.Clamp(proxy->BlockedCharactersCount, 0, maxCount);
+            return maxCount > 0 && count >= maxCount;
+        }
+        catch (Exception ex)
+        {
+            this.log.Debug(ex, "檢查遊戲內建黑名單容量上限失敗");
+            return false;
+        }
+    }
+
+    /// <summary>取得目前遊戲內建黑名單的筆數、上限與角色名稱清單（供設定頁預覽）。</summary>
     public unsafe GameBlacklistSnapshot GetSnapshot()
     {
         try
         {
             var proxy = InfoProxyBlacklist.Instance();
             if (proxy == null)
-                return new GameBlacklistSnapshot(false, 0, []);
+                return new GameBlacklistSnapshot(false, 0, 0, []);
 
             var span = proxy->BlockedCharacters;
-            var count = Math.Clamp(proxy->BlockedCharactersCount, 0, span.Length);
+            var maxCount = span.Length;
+            var count = Math.Clamp(proxy->BlockedCharactersCount, 0, maxCount);
             var names = new List<string>(count);
 
             for (var i = 0; i < count; i++)
@@ -75,12 +103,12 @@ public sealed class GameBlacklistService
                 }
             }
 
-            return new GameBlacklistSnapshot(true, names.Count, names);
+            return new GameBlacklistSnapshot(true, names.Count, maxCount, names);
         }
         catch (Exception ex)
         {
             this.log.Debug(ex, "讀取遊戲內建黑名單清單失敗");
-            return new GameBlacklistSnapshot(false, 0, []);
+            return new GameBlacklistSnapshot(false, 0, 0, []);
         }
     }
 }

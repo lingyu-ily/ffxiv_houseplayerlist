@@ -19,6 +19,7 @@
     <Compile Include="..\HousePlayerList\Models\PreBlockEntry.cs" Link="Linked\PreBlockEntry.cs" />
     <Compile Include="..\HousePlayerList\Core\SpatialMath.cs" Link="Linked\SpatialMath.cs" />
     <Compile Include="..\HousePlayerList\Core\PlayerListProcessor.cs" Link="Linked\PlayerListProcessor.cs" />
+    <Compile Include="..\HousePlayerList\Core\PlayerObjectFilter.cs" Link="Linked\PlayerObjectFilter.cs" />
     <Compile Include="..\HousePlayerList\Core\PlayerEntranceDetector.cs" Link="Linked\PlayerEntranceDetector.cs" />
     <Compile Include="..\HousePlayerList\Core\PreBlockMatcher.cs" Link="Linked\PreBlockMatcher.cs" />
     <Compile Include="..\HousePlayerList\Core\PreBlockTextCodec.cs" Link="Linked\PreBlockTextCodec.cs" />

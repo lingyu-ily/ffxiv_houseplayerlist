@@ -96,7 +96,7 @@ public sealed class ConfigWindow : Window
     {
         var changed = false;
 
-        ImGui.TextDisabled("入屋自動驅離設定");
+        ImGui.TextDisabled("入屋自動驅離與遊戲黑名單同步設定");
         var enableAuto = this.config.EnableAutoEviction;
         if (ImGui.Checkbox("啟用名單玩家進屋自動驅離（預設關閉）", ref enableAuto))
         {
@@ -104,8 +104,31 @@ public sealed class ConfigWindow : Window
             changed = true;
         }
 
+        var autoAddGameBlist = this.config.AutoAddPreBlockedToGameBlacklist;
+        if (ImGui.Checkbox("偵測到預先封鎖名單玩家時自動加入遊戲內建黑名單（預設關閉）", ref autoAddGameBlist))
+        {
+            this.config.AutoAddPreBlockedToGameBlacklist = autoAddGameBlist;
+            changed = true;
+        }
+
+        if (ImGui.IsItemHovered())
+        {
+            ImGui.SetTooltip(
+                "當自訂預先封鎖名單內的玩家進入房屋且尚未在遊戲黑名單時，透過遊戲右鍵選單自動加入黑名單（全帳號封鎖，上限 200 人）。\n"
+                + "• 受 FFXIV 7.0+ 機制限制，僅於目標實際出現在屋內／視野內時可加入。\n"
+                + "• 共用下方「僅離開（AFK）」、「半自動確認」與「住宅區戶外」安全設定，且全地圖測試模式絕不自動執行。\n"
+                + "• 若同時啟用自動驅離，會優先完成加入黑名單後再執行驅離。");
+        }
+
+        var quickBlockGameBlist = this.config.QuickBlockAlsoAddGameBlacklist;
+        if (ImGui.Checkbox("主視窗快速封鎖彈窗預設勾選「同時加入遊戲內建黑名單」", ref quickBlockGameBlist))
+        {
+            this.config.QuickBlockAlsoAddGameBlacklist = quickBlockGameBlist;
+            changed = true;
+        }
+
         var onlyWhenAfk = this.config.AutoEvictOnlyWhenAfk;
-        if (ImGui.Checkbox("僅在自己處於「離開（AFK）」狀態時才執行自動驅離", ref onlyWhenAfk))
+        if (ImGui.Checkbox("僅在自己處於「離開（AFK）」狀態時才自動驅離／自動加入黑名單", ref onlyWhenAfk))
         {
             this.config.AutoEvictOnlyWhenAfk = onlyWhenAfk;
             changed = true;
@@ -124,7 +147,7 @@ public sealed class ConfigWindow : Window
         }
 
         var evictOutdoor = this.config.AutoEvictInOutdoorHousing;
-        if (ImGui.Checkbox("於住宅區戶外（庭院）亦允許自動驅離（預設僅室內）", ref evictOutdoor))
+        if (ImGui.Checkbox("於住宅區戶外（庭院）亦允許自動驅離／自動加入黑名單（預設僅室內）", ref evictOutdoor))
         {
             this.config.AutoEvictInOutdoorHousing = evictOutdoor;
             changed = true;
@@ -141,7 +164,18 @@ public sealed class ConfigWindow : Window
         ImGui.Indent(16f);
         if (gameSnap.IsAvailable)
         {
-            ImGui.TextDisabled($"遊戲內建黑名單狀態：已讀取 {gameSnap.Count} 筆");
+            var capacityText = gameSnap.MaxCount > 0
+                ? $"{gameSnap.Count} / {gameSnap.MaxCount} 筆"
+                : $"{gameSnap.Count} 筆";
+            if (gameSnap.IsFull)
+            {
+                ImGui.TextColored(new Vector4(1.00f, 0.45f, 0.30f, 1.0f), $"遊戲內建黑名單狀態：已讀取 {capacityText}（已達上限）");
+            }
+            else
+            {
+                ImGui.TextDisabled($"遊戲內建黑名單狀態：已讀取 {capacityText}");
+            }
+
             if (gameSnap.Count > 0 && ImGui.TreeNode("預覽遊戲內建黑名單角色"))
             {
                 if (ImGui.BeginChild("##GameBlacklistPreview", new Vector2(0, 96f), true))
@@ -465,11 +499,11 @@ public sealed class ConfigWindow : Window
         if (!ImGui.CollapsingHeader("進階：繁中服右鍵選單關鍵字與診斷擷取###PreBlockDiagnostics"))
             return;
 
-        ImGui.TextWrapped("自動驅離會比對遊戲右鍵選單與子選單文字。預設已內建繁中／簡中／英／日常見譯名；若繁中服實際選項文字不同，請先在屋內對任一玩家按右鍵展開子選單，再從下方直接一鍵套用。");
+        ImGui.TextWrapped("自動驅離與同步加入遊戲黑名單會比對遊戲右鍵選單與子選單文字。預設已內建繁中／簡中／英／日常見譯名；若繁中服實際選項文字不同，請先在屋內對任一玩家按右鍵展開子選單，再從下方直接一鍵套用。");
 
         var mainKw = this.config.CustomEvictMainMenuKeywords;
         ImGui.SetNextItemWidth(-1f);
-        if (ImGui.InputTextWithHint("主選單關鍵字（逗號分隔，留空用預設）", string.Join(", ", ContextMenuMatcher.DefaultMainMenuKeywords), ref mainKw, 256))
+        if (ImGui.InputTextWithHint("驅離主選單關鍵字（逗號分隔，留空用預設）", string.Join(", ", ContextMenuMatcher.DefaultMainMenuKeywords), ref mainKw, 256))
         {
             this.config.CustomEvictMainMenuKeywords = mainKw;
             this.config.Save();
@@ -477,9 +511,33 @@ public sealed class ConfigWindow : Window
 
         var subKw = this.config.CustomEvictSubMenuKeywords;
         ImGui.SetNextItemWidth(-1f);
-        if (ImGui.InputTextWithHint("子選單關鍵字（逗號分隔，留空用預設）", string.Join(", ", ContextMenuMatcher.DefaultSubMenuKeywords), ref subKw, 256))
+        if (ImGui.InputTextWithHint("驅離子選單關鍵字（逗號分隔，留空用預設）", string.Join(", ", ContextMenuMatcher.DefaultSubMenuKeywords), ref subKw, 256))
         {
             this.config.CustomEvictSubMenuKeywords = subKw;
+            this.config.Save();
+        }
+
+        var blistMainKw = this.config.CustomBlacklistMainMenuKeywords;
+        ImGui.SetNextItemWidth(-1f);
+        if (ImGui.InputTextWithHint(
+                "黑名單主選單關鍵字（直出或子選單入口，留空用預設）",
+                string.Join(", ", ContextMenuMatcher.DefaultBlacklistDirectKeywords),
+                ref blistMainKw,
+                256))
+        {
+            this.config.CustomBlacklistMainMenuKeywords = blistMainKw;
+            this.config.Save();
+        }
+
+        var blistSubKw = this.config.CustomBlacklistSubMenuKeywords;
+        ImGui.SetNextItemWidth(-1f);
+        if (ImGui.InputTextWithHint(
+                "黑名單子選單關鍵字（逗號分隔，留空用預設）",
+                string.Join(", ", ContextMenuMatcher.DefaultBlacklistDirectKeywords),
+                ref blistSubKw,
+                256))
+        {
+            this.config.CustomBlacklistSubMenuKeywords = blistSubKw;
             this.config.Save();
         }
 
@@ -487,6 +545,8 @@ public sealed class ConfigWindow : Window
         {
             this.config.CustomEvictMainMenuKeywords = string.Empty;
             this.config.CustomEvictSubMenuKeywords = string.Empty;
+            this.config.CustomBlacklistMainMenuKeywords = string.Empty;
+            this.config.CustomBlacklistSubMenuKeywords = string.Empty;
             this.config.Save();
         }
 
@@ -507,12 +567,22 @@ public sealed class ConfigWindow : Window
             {
                 ImGui.PushID($"DiagMain_{item.Index}");
                 ImGui.TextUnformatted($"[{item.Index}] {item.Label} (Sub={item.IsSubMenu}, Dis={item.IsDisabled})");
-                if (item.IsSubMenu && !string.IsNullOrWhiteSpace(item.Label))
+                if (!string.IsNullOrWhiteSpace(item.Label))
                 {
-                    ImGui.SameLine();
-                    if (ImGui.SmallButton("套用為主選單"))
+                    if (item.IsSubMenu)
                     {
-                        this.config.CustomEvictMainMenuKeywords = item.Label;
+                        ImGui.SameLine();
+                        if (ImGui.SmallButton("套用為驅離主選單"))
+                        {
+                            this.config.CustomEvictMainMenuKeywords = item.Label;
+                            this.config.Save();
+                        }
+                    }
+
+                    ImGui.SameLine();
+                    if (ImGui.SmallButton("套用為黑名單主選單"))
+                    {
+                        this.config.CustomBlacklistMainMenuKeywords = item.Label;
                         this.config.Save();
                     }
                 }
@@ -532,9 +602,16 @@ public sealed class ConfigWindow : Window
                 if (!string.IsNullOrWhiteSpace(item.Label))
                 {
                     ImGui.SameLine();
-                    if (ImGui.SmallButton("套用為子選單"))
+                    if (ImGui.SmallButton("套用為驅離子選單"))
                     {
                         this.config.CustomEvictSubMenuKeywords = item.Label;
+                        this.config.Save();
+                    }
+
+                    ImGui.SameLine();
+                    if (ImGui.SmallButton("套用為黑名單子選單"))
+                    {
+                        this.config.CustomBlacklistSubMenuKeywords = item.Label;
                         this.config.Save();
                     }
                 }

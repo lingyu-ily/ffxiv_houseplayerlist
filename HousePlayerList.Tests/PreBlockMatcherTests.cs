@@ -113,4 +113,42 @@ public sealed class PreBlockMatcherTests
             AutoEvictionGateResult.Allowed,
             PreBlockMatcher.EvaluateAutoEvictionGate(true, HousingZoneKind.Indoor, false, onlyWhenAfk: true, localPlayerOnlineStatusId: PreBlockMatcher.OnlineStatusAfkId));
     }
+
+    [Fact]
+    public void EvaluateAutoBlacklistGate_EnforcesMasterToggleZoneAndAfkRequirement()
+    {
+        // 總開關關閉
+        Assert.Equal(
+            AutoEvictionGateResult.Disabled,
+            PreBlockMatcher.EvaluateAutoBlacklistGate(false, HousingZoneKind.Indoor, false, false, PreBlockMatcher.OnlineStatusAfkId));
+
+        // 室內與地下工房正常允許
+        Assert.Equal(
+            AutoEvictionGateResult.Allowed,
+            PreBlockMatcher.EvaluateAutoBlacklistGate(true, HousingZoneKind.Indoor, false, false, 0));
+        Assert.Equal(
+            AutoEvictionGateResult.Allowed,
+            PreBlockMatcher.EvaluateAutoBlacklistGate(true, HousingZoneKind.Workshop, false, false, 0));
+
+        // 全地圖測試模式絕對禁止自動加入遊戲黑名單
+        Assert.Equal(
+            AutoEvictionGateResult.ZoneNotAllowed,
+            PreBlockMatcher.EvaluateAutoBlacklistGate(true, HousingZoneKind.DebugAnywhere, true, false, PreBlockMatcher.OnlineStatusAfkId));
+
+        // 戶外依設定控制
+        Assert.Equal(
+            AutoEvictionGateResult.ZoneNotAllowed,
+            PreBlockMatcher.EvaluateAutoBlacklistGate(true, HousingZoneKind.Outdoor, allowOutdoorHousing: false, false, 0));
+        Assert.Equal(
+            AutoEvictionGateResult.Allowed,
+            PreBlockMatcher.EvaluateAutoBlacklistGate(true, HousingZoneKind.Outdoor, allowOutdoorHousing: true, false, 0));
+
+        // 僅在離開（AFK）狀態執行
+        Assert.Equal(
+            AutoEvictionGateResult.NotAfk,
+            PreBlockMatcher.EvaluateAutoBlacklistGate(true, HousingZoneKind.Indoor, false, onlyWhenAfk: true, localPlayerOnlineStatusId: 0));
+        Assert.Equal(
+            AutoEvictionGateResult.Allowed,
+            PreBlockMatcher.EvaluateAutoBlacklistGate(true, HousingZoneKind.Indoor, false, onlyWhenAfk: true, localPlayerOnlineStatusId: PreBlockMatcher.OnlineStatusAfkId));
+    }
 }

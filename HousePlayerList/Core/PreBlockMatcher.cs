@@ -151,6 +151,34 @@ public static class PreBlockMatcher
         return AutoEvictionGateResult.Allowed;
     }
 
+    /// <summary>評估目前是否符合自動將預先封鎖名單玩家加入遊戲黑名單的前置條件（總開關、區域限制、離開 AFK 條件）。</summary>
+    public static AutoEvictionGateResult EvaluateAutoBlacklistGate(
+        bool enableAutoBlacklist,
+        HousingZoneKind zoneKind,
+        bool allowOutdoorHousing,
+        bool onlyWhenAfk,
+        uint localPlayerOnlineStatusId)
+    {
+        if (!enableAutoBlacklist)
+            return AutoEvictionGateResult.Disabled;
+
+        var zoneAllowed = zoneKind switch
+        {
+            HousingZoneKind.Indoor => true,
+            HousingZoneKind.Workshop => true,
+            HousingZoneKind.Outdoor => allowOutdoorHousing,
+            _ => false,
+        };
+
+        if (!zoneAllowed)
+            return AutoEvictionGateResult.ZoneNotAllowed;
+
+        if (onlyWhenAfk && localPlayerOnlineStatusId != OnlineStatusAfkId)
+            return AutoEvictionGateResult.NotAfk;
+
+        return AutoEvictionGateResult.Allowed;
+    }
+
     /// <summary>建立單一玩家於本場停留期間使用的穩定追蹤鍵值。</summary>
     public static string BuildPlayerTrackKey(ulong contentId, string? name, string? homeWorld)
     {

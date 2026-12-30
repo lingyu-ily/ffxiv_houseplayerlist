@@ -33,9 +33,11 @@ public sealed class MainWindow : Window
 
     // 快速加入預先封鎖彈窗狀態
     private bool openQuickBlockPopup;
+    private uint quickBlockEntityId;
     private string quickBlockName = string.Empty;
     private string quickBlockWorld = string.Empty;
     private bool quickBlockRestrictWorld = true;
+    private bool quickBlockAlreadyInGameBlacklist;
     private string quickBlockNote = string.Empty;
 
     public MainWindow(
@@ -248,6 +250,13 @@ public sealed class MainWindow : Window
                 ImGui.TextDisabled($"({statusText})");
             }
 
+            var blacklistStatusText = FormatBlacklistActionStatus(player.BlacklistActionStatus);
+            if (!string.IsNullOrEmpty(blacklistStatusText))
+            {
+                ImGui.SameLine();
+                ImGui.TextDisabled($"({blacklistStatusText})");
+            }
+
             if (!string.IsNullOrEmpty(player.BlockMatch.Note))
             {
                 ImGui.Indent(12f);
@@ -268,8 +277,25 @@ public sealed class MainWindow : Window
             if (!canEvictZone)
                 ImGui.EndDisabled();
 
+            var alreadyInGameBlacklist = IsAlreadyInGameBlacklist(player);
+            if (!alreadyInGameBlacklist)
+            {
+                ImGui.SameLine();
+                if (ImGui.SmallButton("加黑名單"))
+                {
+                    this.evictionService.EnqueueManualBlacklist(player);
+                }
+
+                if (ImGui.IsItemHovered())
+                {
+                    ImGui.SetTooltip("透過遊戲右鍵選單將此玩家加入 FFXIV 遊戲內建黑名單（全帳號封鎖）");
+                }
+            }
+
             ImGui.SameLine();
-            if (player.EvictionStatus is EvictionStatus.SkippedManually or EvictionStatus.SkippedNoPermission)
+            var isAnySkipped = player.EvictionStatus is EvictionStatus.SkippedManually or EvictionStatus.SkippedNoPermission
+                || player.BlacklistActionStatus is GameBlacklistActionStatus.SkippedManually or GameBlacklistActionStatus.SkippedUnavailable;
+            if (isAnySkipped)
             {
                 if (ImGui.SmallButton("允許重試"))
                 {
@@ -512,8 +538,15 @@ public sealed class MainWindow : Window
             this.config.Save();
         }
 
+        var autoBlist = this.config.AutoAddPreBlockedToGameBlacklist;
+        if (ImGui.MenuItem("預先名單進屋自動加入遊戲黑名單", string.Empty, autoBlist))
+        {
+            this.config.AutoAddPreBlockedToGameBlacklist = !autoBlist;
+            this.config.Save();
+        }
+
         var afkOnly = this.config.AutoEvictOnlyWhenAfk;
-        if (ImGui.MenuItem("僅在離開（AFK）狀態自動驅離", string.Empty, afkOnly))
+        if (ImGui.MenuItem("僅在離開（AFK）狀態自動執行", string.Empty, afkOnly))
         {
             this.config.AutoEvictOnlyWhenAfk = !afkOnly;
             this.config.Save();
@@ -634,6 +667,9 @@ public sealed class MainWindow : Window
             var evictText = FormatEvictionStatus(player.EvictionStatus);
             if (!string.IsNullOrEmpty(evictText))
                 ImGui.TextDisabled($"驅離狀態：{evictText}");
+            var blistText = FormatBlacklistActionStatus(player.BlacklistActionStatus);
+            if (!string.IsNullOrEmpty(blistText))
+                ImGui.TextDisabled($"黑名單同步：{blistText}");
         }
 
         ImGui.TextDisabled($"座標：({player.Position.X:0.0}, {player.Position.Y:0.0}, {player.Position.Z:0.0})");
@@ -729,21 +765,39 @@ public sealed class MainWindow : Window
 
     private void DrawAutoEvictionStatusBadge()
     {
-        var gate = this.tracker.CurrentAutoEvictionGate;
-        switch (gate)
+        var evictGate = this.tracker.CurrentAutoEvictionGate;
+        var blistGate = this.tracker.CurrentAutoBlacklistGate;
+
+        if (evictGate == AutoEvictionGateResult.Allowed && blistGate == AutoEvictionGateResult.Allowed)
         {
-            case AutoEvictionGateResult.Allowed:
-                var activeLabel = this.config.AutoEvictRequireManualConfirm ? "[半自動待命]" : "[監控中]";
-                ImGui.TextColored(new Vector4(0.35f, 0.95f, 0.55f, 1.0f), activeLabel);
-                break;
+            var label = this.config.AutoEvictRequireManualConfirm ? "[半自動:黑名單+驅離]" : "[監控:黑名單+驅離]";
+            ImGui.TextColored(new Vector4(0.35f, 0.95f, 0.55f, 1.0f), label);
+            return;
+        }
 
-            case AutoEvictionGateResult.NotAfk:
-                ImGui.TextColored(new Vector4(1.00f, 0.80f, 0.30f, 1.0f), "[待命:非離開]");
-                break;
+        if (evictGate == AutoEvictionGateResult.Allowed)
+        {
+            var label = this.config.AutoEvictRequireManualConfirm ? "[半自動待命]" : "[監控中]";
+            ImGui.TextColored(new Vector4(0.35f, 0.95f, 0.55f, 1.0f), label);
+            return;
+        }
 
-            case AutoEvictionGateResult.ZoneNotAllowed:
-                ImGui.TextDisabled("[此區不驅離]");
-                break;
+        if (blistGate == AutoEvictionGateResult.Allowed)
+        {
+            var label = this.config.AutoEvictRequireManualConfirm ? "[半自動:加黑名單]" : "[監控:加黑名單]";
+            ImGui.TextColored(new Vector4(0.35f, 0.95f, 0.55f, 1.0f), label);
+            return;
+        }
+
+        if (evictGate == AutoEvictionGateResult.NotAfk || blistGate == AutoEvictionGateResult.NotAfk)
+        {
+            ImGui.TextColored(new Vector4(1.00f, 0.80f, 0.30f, 1.0f), "[待命:非離開]");
+            return;
+        }
+
+        if (evictGate == AutoEvictionGateResult.ZoneNotAllowed || blistGate == AutoEvictionGateResult.ZoneNotAllowed)
+        {
+            ImGui.TextDisabled("[此區不執行]");
         }
     }
 
@@ -786,7 +840,7 @@ public sealed class MainWindow : Window
         ImGui.TableSetupColumn("距離 / 樓層", ImGuiTableColumnFlags.WidthFixed, 102f);
         if (this.config.ShowCoordinates)
             ImGui.TableSetupColumn("座標 (X, Y, Z)", ImGuiTableColumnFlags.WidthFixed, 118f);
-        ImGui.TableSetupColumn("操作", ImGuiTableColumnFlags.WidthFixed, 96f);
+        ImGui.TableSetupColumn("操作", ImGuiTableColumnFlags.WidthFixed, 118f);
         ImGui.TableHeadersRow();
 
         var canEvictZone = this.tracker.CurrentZoneKind is HousingZoneKind.Indoor or HousingZoneKind.Outdoor;
@@ -893,20 +947,23 @@ public sealed class MainWindow : Window
 
             if (!player.IsLocalPlayer)
             {
+                var alreadyInGameBlacklist = IsAlreadyInGameBlacklist(player);
                 ImGui.SameLine();
                 if (!player.BlockMatch.IsCustomPreBlocked)
                 {
                     if (ImGui.SmallButton("封"))
                     {
+                        this.quickBlockEntityId = player.EntityId;
                         this.quickBlockName = player.Name;
                         this.quickBlockWorld = player.HomeWorld;
                         this.quickBlockRestrictWorld = !string.IsNullOrWhiteSpace(player.HomeWorld);
+                        this.quickBlockAlreadyInGameBlacklist = alreadyInGameBlacklist;
                         this.quickBlockNote = string.Empty;
                         this.openQuickBlockPopup = true;
                     }
 
                     if (ImGui.IsItemHovered())
-                        ImGui.SetTooltip("加入預先封鎖名單（可填寫備註）");
+                        ImGui.SetTooltip("加入預先封鎖名單（可填寫備註並選擇同時加入遊戲黑名單）");
                 }
                 else
                 {
@@ -920,6 +977,18 @@ public sealed class MainWindow : Window
 
                     if (ImGui.IsItemHovered())
                         ImGui.SetTooltip("從自訂預先封鎖名單移除");
+
+                    if (!alreadyInGameBlacklist)
+                    {
+                        ImGui.SameLine();
+                        if (ImGui.SmallButton("黑"))
+                        {
+                            this.evictionService.EnqueueManualBlacklist(player);
+                        }
+
+                        if (ImGui.IsItemHovered())
+                            ImGui.SetTooltip("將此玩家加入遊戲內建黑名單（全帳號封鎖）");
+                    }
                 }
 
                 if (canEvictZone)
@@ -959,6 +1028,25 @@ public sealed class MainWindow : Window
             ImGui.Checkbox($"限定伺服器（{this.quickBlockWorld}）", ref this.quickBlockRestrictWorld);
         }
 
+        if (this.quickBlockAlreadyInGameBlacklist)
+        {
+            ImGui.TextDisabled("（此玩家已在遊戲內建黑名單中）");
+        }
+        else
+        {
+            var alsoAddBlist = this.config.QuickBlockAlsoAddGameBlacklist;
+            if (ImGui.Checkbox("同時加入遊戲內建黑名單（全帳號封鎖）", ref alsoAddBlist))
+            {
+                this.config.QuickBlockAlsoAddGameBlacklist = alsoAddBlist;
+                this.config.Save();
+            }
+
+            if (ImGui.IsItemHovered())
+            {
+                ImGui.SetTooltip("勾選後會透過遊戲右鍵選單將該玩家同步加入 FFXIV 黑名單（上限 200 人）。\n若同時啟用自動驅離，會先完成加入黑名單再執行驅離。");
+            }
+        }
+
         ImGui.SetNextItemWidth(280f);
         ImGui.InputTextWithHint("備註", "選填封鎖原因或對象說明...", ref this.quickBlockNote, 128);
 
@@ -967,6 +1055,17 @@ public sealed class MainWindow : Window
         {
             var world = this.quickBlockRestrictWorld ? this.quickBlockWorld : string.Empty;
             this.preBlockService.AddOrUpdate(this.quickBlockName, world, this.quickBlockNote);
+
+            if (!this.quickBlockAlreadyInGameBlacklist && this.config.QuickBlockAlsoAddGameBlacklist)
+            {
+                var targetPlayer = this.tracker.Players.FirstOrDefault(p => !p.IsLocalPlayer && p.EntityId == this.quickBlockEntityId)
+                    ?? this.tracker.FindPlayerByName(this.quickBlockName);
+                if (targetPlayer != null)
+                {
+                    this.evictionService.EnqueueManualBlacklist(targetPlayer);
+                }
+            }
+
             ImGui.CloseCurrentPopup();
         }
 
@@ -979,6 +1078,9 @@ public sealed class MainWindow : Window
         ImGui.EndPopup();
     }
 
+    private static bool IsAlreadyInGameBlacklist(HousePlayerInfo player) =>
+        player.BlockMatch.IsGameBlacklisted || player.BlacklistActionStatus == GameBlacklistActionStatus.AlreadyBlacklisted;
+
     private static string FormatEvictionStatus(EvictionStatus status) => status switch
     {
         EvictionStatus.Queued => "排隊驅離中",
@@ -989,6 +1091,19 @@ public sealed class MainWindow : Window
         EvictionStatus.SkippedNoPermission => "略過（無權限/已達上限）",
         EvictionStatus.SkippedManually => "已手動略過",
         EvictionStatus.WaitingForAfk => "待命（非離開狀態）",
+        _ => string.Empty,
+    };
+
+    private static string FormatBlacklistActionStatus(GameBlacklistActionStatus status) => status switch
+    {
+        GameBlacklistActionStatus.Queued => "排隊加黑名單",
+        GameBlacklistActionStatus.InProgress => "正在加入黑名單...",
+        GameBlacklistActionStatus.AwaitingManualConfirm => "黑名單待確認",
+        GameBlacklistActionStatus.Succeeded => "已送出加黑名單",
+        GameBlacklistActionStatus.CoolingDown => "黑名單冷卻中",
+        GameBlacklistActionStatus.SkippedUnavailable => "略過（無法加黑名單）",
+        GameBlacklistActionStatus.SkippedManually => "黑名單已手動略過",
+        GameBlacklistActionStatus.WaitingForAfk => "黑名單待命（非離開）",
         _ => string.Empty,
     };
 }

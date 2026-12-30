@@ -52,5 +52,6 @@ public sealed class HousePlayerInfo
     public ulong ContentId { get; init; }
     public BlockMatchInfo BlockMatch { get; init; } = BlockMatchInfo.None;
     public EvictionStatus EvictionStatus { get; init; } = EvictionStatus.None;
+    public GameBlacklistActionStatus BlacklistActionStatus { get; init; } = GameBlacklistActionStatus.None;
     public bool IsBlocked => this.BlockMatch.IsBlocked;
 }

@@ -57,7 +57,7 @@ public sealed class Plugin : IDalamudPlugin
 
         this.gameBlacklistService = new GameBlacklistService(log);
         this.preBlockService = new PreBlockListService(this.configuration, this.gameBlacklistService);
-        this.evictionService = new HousingEvictionService(gameGui, objectTable, log, this.configuration);
+        this.evictionService = new HousingEvictionService(gameGui, objectTable, log, this.configuration, this.gameBlacklistService);
 
         this.tracker = new HousingTrackerService(
             clientState,
@@ -93,6 +93,7 @@ public sealed class Plugin : IDalamudPlugin
         this.tracker.PlayersEntered += this.OnPlayersEntered;
         this.tracker.BlockedPlayersDetected += this.OnBlockedPlayersDetected;
         this.evictionService.EvictionFinished += this.OnEvictionFinished;
+        this.evictionService.GameBlacklistFinished += this.OnGameBlacklistFinished;
 
         this.commandManager.AddHandler(ShortCommand, new CommandInfo(this.OnCommand)
         {
@@ -119,6 +120,7 @@ public sealed class Plugin : IDalamudPlugin
         this.tracker.PlayersEntered -= this.OnPlayersEntered;
         this.tracker.BlockedPlayersDetected -= this.OnBlockedPlayersDetected;
         this.evictionService.EvictionFinished -= this.OnEvictionFinished;
+        this.evictionService.GameBlacklistFinished -= this.OnGameBlacklistFinished;
 
         this.commandManager.RemoveHandler(ShortCommand);
         this.commandManager.RemoveHandler(LongCommand);
@@ -151,14 +153,17 @@ public sealed class Plugin : IDalamudPlugin
 
     private void OnPlayersEntered(IReadOnlyList<HousePlayerInfo> enteredPlayers, bool shouldPlaySound)
     {
+        var names = PlayerObjectFilter.FormatEnteredPlayerNames(enteredPlayers);
+        if (string.IsNullOrEmpty(names))
+            return;
+
         if (shouldPlaySound && this.configuration.EnableEnterSound)
         {
             this.soundService.PlayChatSound(this.configuration.EnterSoundId);
         }
 
-        if (this.configuration.PrintEnterChatMessage && enteredPlayers.Count > 0)
+        if (this.configuration.PrintEnterChatMessage)
         {
-            var names = string.Join("、", enteredPlayers.Select(p => p.Name));
             this.chatGui.Print($"[HousePlayerList] 玩家進入房屋：{names}");
         }
     }
@@ -186,7 +191,15 @@ public sealed class Plugin : IDalamudPlugin
 
     private void OnEvictionFinished(EvictionResultInfo result)
     {
-        if (this.configuration.PrintEvictionChatMessages && !string.IsNullOrEmpty(result.Message))
+        if ((result.IsManual || this.configuration.PrintEvictionChatMessages) && !string.IsNullOrEmpty(result.Message))
+        {
+            this.chatGui.Print($"[HousePlayerList] {result.Message}");
+        }
+    }
+
+    private void OnGameBlacklistFinished(GameBlacklistActionResultInfo result)
+    {
+        if ((result.IsManual || this.configuration.PrintEvictionChatMessages) && !string.IsNullOrEmpty(result.Message))
         {
             this.chatGui.Print($"[HousePlayerList] {result.Message}");
         }
@@ -391,13 +404,59 @@ public sealed class Plugin : IDalamudPlugin
                     this.chatGui.Print($"[HousePlayerList] {player.Name} 已在驅離佇列中或無法排入。");
                 break;
 
+            case "autoblist":
+            case "autoblacklist":
+            case "自動黑名單":
+                this.configuration.AutoAddPreBlockedToGameBlacklist = ParseToggleArg(payload, this.configuration.AutoAddPreBlockedToGameBlacklist);
+                this.configuration.Save();
+                var blistAfkSuffix = this.configuration.AutoEvictOnlyWhenAfk ? "（僅離開狀態）" : string.Empty;
+                this.chatGui.Print($"[HousePlayerList] 預先封鎖名單進屋自動加入遊戲黑名單已{(this.configuration.AutoAddPreBlockedToGameBlacklist ? "開啟" : "關閉")}{blistAfkSuffix}。");
+                break;
+
+            case "blist":
+            case "blacklist":
+            case "黑名單":
+            case "加黑名單":
+                if (string.IsNullOrWhiteSpace(payload))
+                {
+                    this.chatGui.Print("[HousePlayerList] 用法：/hpl block blist <屋內玩家名稱>");
+                    return;
+                }
+
+                if (!this.tracker.IsInActiveZone)
+                {
+                    this.chatGui.Print("[HousePlayerList] 目前不在房屋或活動偵測區域，無法透過物件表加入遊戲黑名單。");
+                    return;
+                }
+
+                var blistPlayer = this.tracker.FindPlayerByName(payload);
+                if (blistPlayer == null)
+                {
+                    this.chatGui.Print($"[HousePlayerList] 在目前區域找不到名稱包含「{payload}」的玩家。");
+                    return;
+                }
+
+                if (blistPlayer.BlockMatch.IsGameBlacklisted
+                    || blistPlayer.BlacklistActionStatus == GameBlacklistActionStatus.AlreadyBlacklisted
+                    || this.gameBlacklistService.CheckPlayer(blistPlayer.AccountId, blistPlayer.ContentId) != BlockMatchSource.None)
+                {
+                    this.chatGui.Print($"[HousePlayerList] {blistPlayer.Name} 已在遊戲內建黑名單中。");
+                    return;
+                }
+
+                if (this.evictionService.EnqueueManualBlacklist(blistPlayer))
+                    this.chatGui.Print($"[HousePlayerList] 已排入加入遊戲黑名單：{blistPlayer.Name}");
+                else
+                    this.chatGui.Print($"[HousePlayerList] {blistPlayer.Name} 已在加入遊戲黑名單佇列中或無法排入。");
+                break;
+
             case "dump":
             case "診斷":
                 this.PrintContextMenuDiagnostics();
                 break;
 
             default:
-                this.chatGui.Print("[HousePlayerList] /hpl block 子指令：list / add <名稱[@伺服器]> [| 備註] / remove <名稱或編號> / clear confirm / auto [on|off] / afk [on|off] / kick <名稱> / dump");
+                this.chatGui.Print("[HousePlayerList] /hpl block 子指令：list / add <名稱[@伺服器]> [| 備註] / remove <名稱或編號> / clear confirm / auto [on|off] / autoblist [on|off] / afk [on|off] / blist <名稱> / kick <名稱> / dump");
                 break;
         }
     }
@@ -407,12 +466,14 @@ public sealed class Plugin : IDalamudPlugin
         var entries = this.preBlockService.Entries;
         var gameSnap = this.preBlockService.GetGameBlacklistSnapshot();
         var autoText = this.configuration.EnableAutoEviction ? "開啟" : "關閉";
+        var autoBlistText = this.configuration.AutoAddPreBlockedToGameBlacklist ? "開啟" : "關閉";
         var afkText = this.configuration.AutoEvictOnlyWhenAfk ? "僅離開(AFK)" : "不限狀態";
+        var countText = gameSnap.MaxCount > 0 ? $"{gameSnap.Count}/{gameSnap.MaxCount} 筆" : $"{gameSnap.Count} 筆";
         var gameText = this.configuration.MergeGameBlacklist
-            ? (gameSnap.IsAvailable ? $"合併開啟（{gameSnap.Count} 筆）" : "合併開啟（待載入）")
+            ? (gameSnap.IsAvailable ? $"合併開啟（{countText}）" : "合併開啟（待載入）")
             : "已關閉";
 
-        this.chatGui.Print($"[HousePlayerList] 預先封鎖名單：{entries.Count} 筆（啟用 {this.preBlockService.EnabledCount} 筆）｜遊戲黑名單：{gameText}｜自動驅離：{autoText}（{afkText}）");
+        this.chatGui.Print($"[HousePlayerList] 預先封鎖名單：{entries.Count} 筆（啟用 {this.preBlockService.EnabledCount} 筆）｜遊戲黑名單：{gameText}｜自動驅離：{autoText}｜自動加黑名單：{autoBlistText}（{afkText}）");
 
         var maxPreview = Math.Min(entries.Count, 12);
         for (var i = 0; i < maxPreview; i++)

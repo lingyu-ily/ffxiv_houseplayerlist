@@ -26,6 +26,21 @@ public enum EvictionStatus
     WaitingForAfk = 8,
 }
 
+/// <summary>單一封鎖目標在目前停留期間同步加入遊戲黑名單的狀態。</summary>
+public enum GameBlacklistActionStatus
+{
+    None = 0,
+    AlreadyBlacklisted = 1,
+    Queued = 2,
+    InProgress = 3,
+    AwaitingManualConfirm = 4,
+    Succeeded = 5,
+    CoolingDown = 6,
+    SkippedUnavailable = 7,
+    SkippedManually = 8,
+    WaitingForAfk = 9,
+}
+
 /// <summary>自訂預先封鎖名單項目。</summary>
 [Serializable]
 public sealed class PreBlockEntry

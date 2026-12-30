@@ -51,10 +51,14 @@ public sealed class PlayerEntranceDetector
         foreach (var player in currentPlayers)
         {
             var entityId = player.EntityId;
-            if (entityId == 0 || player.IsLocalPlayer || entityId == localPlayerEntityId)
+            if (!PlayerObjectFilter.IsValidNetworkedEntityId(entityId)
+                || player.IsLocalPlayer
+                || entityId == localPlayerEntityId
+                || !PlayerObjectFilter.HasVisibleName(player.Name))
                 continue;
 
-            currentIds.Add(entityId);
+            if (!currentIds.Add(entityId))
+                continue;
 
             if (!inWarmup && !this.knownEntityIds.Contains(entityId))
             {

@@ -168,4 +168,76 @@ public sealed class PlayerEntranceDetectorTests
         Assert.Single(r3.NewlyEnteredPlayers);
         Assert.True(r3.ShouldPlaySound);
     }
+
+    [Fact]
+    public void NonNetworkedOrBlankNamePlayers_NeverTriggerAlertOrSound()
+    {
+        var detector = new PlayerEntranceDetector();
+
+        detector.Evaluate([], localPlayerEntityId: 1, T0, Warmup, Cooldown);
+
+        var result = detector.Evaluate(
+            [
+                MakePlayer(PlayerObjectFilter.NonNetworkedEntityId, ""),
+                MakePlayer(PlayerObjectFilter.NonNetworkedEntityId, "PreviewClone"),
+                MakePlayer(100, ""),
+                MakePlayer(101, "   "),
+                MakePlayer(0, "ZeroId"),
+            ],
+            localPlayerEntityId: 1,
+            T0.AddSeconds(3.0),
+            Warmup,
+            Cooldown);
+
+        Assert.Empty(result.NewlyEnteredPlayers);
+        Assert.False(result.ShouldPlaySound);
+    }
+
+    [Fact]
+    public void TransientBlankNamePlayer_TriggersOnceNameIsPopulated()
+    {
+        var detector = new PlayerEntranceDetector();
+
+        detector.Evaluate([], localPlayerEntityId: 1, T0, Warmup, Cooldown);
+
+        // 第 1 幀剛生成尚未填入名稱：不應誤報，也不應先記入已知清單
+        var loadingFrame = detector.Evaluate(
+            [MakePlayer(50, "")],
+            localPlayerEntityId: 1,
+            T0.AddSeconds(2.5),
+            Warmup,
+            Cooldown);
+        Assert.Empty(loadingFrame.NewlyEnteredPlayers);
+        Assert.False(loadingFrame.ShouldPlaySound);
+
+        // 第 2 幀名稱載入完成：應正確觸發一次帶名稱的進屋通知
+        var loadedFrame = detector.Evaluate(
+            [MakePlayer(50, "Eve")],
+            localPlayerEntityId: 1,
+            T0.AddSeconds(2.6),
+            Warmup,
+            Cooldown);
+        Assert.Single(loadedFrame.NewlyEnteredPlayers);
+        Assert.Equal("Eve", loadedFrame.NewlyEnteredPlayers[0].Name);
+        Assert.True(loadedFrame.ShouldPlaySound);
+    }
+
+    [Fact]
+    public void DuplicateEntityIdInSameFrame_ReportsOnlyOnce()
+    {
+        var detector = new PlayerEntranceDetector();
+
+        detector.Evaluate([], localPlayerEntityId: 1, T0, Warmup, Cooldown);
+
+        var result = detector.Evaluate(
+            [MakePlayer(60, "Frank"), MakePlayer(60, "Frank")],
+            localPlayerEntityId: 1,
+            T0.AddSeconds(3.0),
+            Warmup,
+            Cooldown);
+
+        Assert.Single(result.NewlyEnteredPlayers);
+        Assert.Equal("Frank", result.NewlyEnteredPlayers[0].Name);
+        Assert.True(result.ShouldPlaySound);
+    }
 }

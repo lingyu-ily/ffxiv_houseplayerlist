@@ -74,6 +74,10 @@ public sealed class Configuration : IPluginConfiguration
     public float AutoEvictCooldownSeconds { get; set; } = 15.0f;
     public int AutoEvictMaxRetriesPerVisit { get; set; } = 2;
 
+    // 預先封鎖名單同步加入遊戲內建黑名單設定
+    public bool AutoAddPreBlockedToGameBlacklist { get; set; } = false;
+    public bool QuickBlockAlsoAddGameBlacklist { get; set; } = true;
+
     // 封鎖玩家顯示與警示設定
     public bool ShowBlockedPlayersPanel { get; set; } = true;
     public bool FilterOnlyBlockedPlayers { get; set; } = false;
@@ -87,6 +91,8 @@ public sealed class Configuration : IPluginConfiguration
     // 進階：右鍵選單多語系匹配關鍵字（空值時使用內建多語系關鍵字）
     public string CustomEvictMainMenuKeywords { get; set; } = string.Empty;
     public string CustomEvictSubMenuKeywords { get; set; } = string.Empty;
+    public string CustomBlacklistMainMenuKeywords { get; set; } = string.Empty;
+    public string CustomBlacklistSubMenuKeywords { get; set; } = string.Empty;
 
     [NonSerialized]
     private IDalamudPluginInterface? pluginInterface;
